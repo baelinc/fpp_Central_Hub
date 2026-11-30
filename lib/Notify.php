@@ -17,6 +17,7 @@ class HubNotify
                 'steps' => array(
                     'Install the free ntfy app on your phone (Android or iPhone) - the page below has the store links.',
                     'Open the app, tap +, choose "Subscribe to topic", type the topic name shown in the Topic box below (a random one is filled in for you) and keep the default server ntfy.sh.',
+                    'Leave Server as https://ntfy.sh (it ends in .sh - ntfy.com is a different, unrelated website). If you get a certificate error you can use http://ntfy.sh instead, but then the alert text travels unencrypted.',
                     'Back here press "Send test". Your phone should buzz within a few seconds.',
                     'Treat the topic name like a password: anyone who knows it can read your alerts. Do not share it.',
                 ),
@@ -324,7 +325,15 @@ class HubNotify
                     if (!empty($c['token'])) {
                         $h[] = 'Authorization: Bearer ' . $c['token'];
                     }
-                    return self::res(self::req('POST', $srv . '/' . $topic, $h, $body !== '' ? $body : $title), 'ntfy');
+                    $r = self::req('POST', $srv . '/' . $topic, $h, $body !== '' ? $body : $title);
+                    $res = self::res($r, 'ntfy');
+                    if ($res[0]) { // a real ntfy server answers with JSON that has an id and the topic
+                        $j = json_decode($r[1], true);
+                        if (!is_array($j) || empty($j['id']) || !isset($j['topic'])) {
+                            return array(false, 'The server at ' . $srv . ' answered, but it does not look like an ntfy server, so nothing was delivered. The public ntfy server is https://ntfy.sh (ending in .sh). Check the Server address.');
+                        }
+                    }
+                    return $res;
                 case 'pushover':
                     $f = array('token' => isset($c['token']) ? $c['token'] : '', 'user' => isset($c['user']) ? $c['user'] : '', 'title' => $title, 'message' => $body !== '' ? $body : $title, 'priority' => $urgent ? 1 : 0);
                     if (!empty($c['device'])) {
@@ -334,7 +343,15 @@ class HubNotify
                         $f['url'] = $url;
                         $f['url_title'] = 'Open Central Hub';
                     }
-                    return self::res(self::req('POST', 'https://api.pushover.net/1/messages.json', array(), http_build_query($f)), 'Pushover');
+                    $r = self::req('POST', 'https://api.pushover.net/1/messages.json', array(), http_build_query($f));
+                    $res = self::res($r, 'Pushover');
+                    if ($res[0]) {
+                        $j = json_decode($r[1], true);
+                        if (!is_array($j) || (int) (isset($j['status']) ? $j['status'] : 0) !== 1) {
+                            return array(false, 'Pushover did not accept the message');
+                        }
+                    }
+                    return $res;
                 case 'telegram':
                     $f = array('chat_id' => isset($c['chat']) ? $c['chat'] : '', 'text' => $title . ($body !== '' ? "\n" . $body : '') . ($url !== '' ? "\n" . $url : ''), 'disable_notification' => $urgent ? 'false' : 'true');
                     return self::res(self::req('POST', 'https://api.telegram.org/bot' . rawurlencode(isset($c['token']) ? $c['token'] : '') . '/sendMessage', array(), http_build_query($f)), 'Telegram');

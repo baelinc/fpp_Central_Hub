@@ -89,7 +89,7 @@
 
   /* ------------------------------------------------------------- notifications */
   const NT = { n: null };
-  const EVENTS = [['offline', 'A device goes offline (or its scheduled power did not come on)'], ['online', 'A device that was down comes back'], ['fppd', 'FPPD stops on a player'], ['watchdog', 'Auto-recovery restarts / power-cycles something, recovers it, or gives up'], ['temp', 'A player runs hot'], ['sensor', 'A counter or sensor needs attention']];
+  const EVENTS = [['offline', 'A device goes offline (or its scheduled power did not come on)'], ['online', 'A device that was down comes back'], ['fppd', 'FPPD stops on a player'], ['noshow', 'A scheduled show is not playing (only playlists with Repeat set to Immediate)'], ['watchdog', 'Auto-recovery restarts / power-cycles something, recovers it, or gives up'], ['temp', 'A player runs hot'], ['sensor', 'A counter or sensor needs attention']];
   function renderNotify() {
     const types = S.boot.notifyTypes;
     NT.n = JSON.parse(JSON.stringify(S.cfg.notify));
@@ -105,6 +105,7 @@
       '<div class="hb-two" style="margin-top:8px"><label>Wait this many minutes before alerting<input id="n-delay" type="number" min="0" max="120" value="' + n.delayMin + '"></label><label>Repeat the reminder every (minutes, 0 = never)<input id="n-rep" type="number" min="0" max="1440" value="' + n.repeatMin + '"></label></div>' +
       '<div class="hb-two"><label>Player temperature alert (°C)<input id="n-temp" type="number" min="30" max="120" value="' + n.tempC + '"></label><div></div></div>' +
       '<p class="hb-hint">Controllers on a smart plug with a schedule are <b>not</b> reported while the schedule has them switched off. After the schedule turns the plug on, the Hub gives the device its boot time (the “boot grace” in its auto-recovery settings, 3 minutes by default) before calling it down. If the schedule says ON but the plug stays OFF, you get a specific “no power” alert instead.</p></div>' +
+      '<div class="hb-fs"><h4>Shows being watched</h4><div class="hb-hint">The Hub asks each player\'s own schedule which playlists must keep playing: enabled <b>Playlist</b> entries whose <b>Repeat</b> is <b>Immediate</b>. One-shot task entries (turn on switches, transmitter, All Lights Off…) are ignored. A show you stop from the Hub is not reported.</div><div class="hb-row" style="margin-top:8px"><button class="hb-btn sm" id="n-sched">' + icon('refresh', 12) + ' Check my schedule</button></div><div id="n-schedout" class="hb-hint"></div></div>' +
       '<div class="hb-fs"><h4>Quiet hours</h4><label class="hb-chk"><input type="checkbox" id="n-q"' + (n.quiet.enabled ? ' checked' : '') + '> Hold alerts during quiet hours</label>' +
       '<div class="hb-two"><label>From<input type="time" id="n-qs" value="' + esc(n.quiet.start) + '"></label><label>Until<input type="time" id="n-qe" value="' + esc(n.quiet.end) + '"></label></div>' +
       '<label class="hb-chk"><input type="checkbox" id="n-qu"' + (n.quiet.urgent ? ' checked' : '') + '> Still send urgent alerts (a player offline, FPPD stopped, a controller with no power, auto-recovery gave up)</label>' +
@@ -113,6 +114,14 @@
       (devs.length ? devs.map((d) => '<label class="hb-chk"><input type="checkbox" data-dev="' + esc(d.id) + '"' + (n.muted.indexOf(d.id) < 0 ? ' checked' : '') + '> ' + esc(d.name) + '</label>').join('') : '<span class="hb-hint">No devices yet.</span>') + '</div></div>' +
       '</div>' + saveBar('ntf').replace('data-save="ntf"', 'data-nsave');
     drawChannels();
+    $('#n-sched').addEventListener('click', async (e) => {
+      const b = e.currentTarget, out = $('#n-schedout'); b.disabled = true; out.textContent = 'Asking your players…';
+      try {
+        const r = await H.api('notify_schedule');
+        const f = (t) => new Date(t * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+        out.innerHTML = r.players.length ? r.players.map((p) => '<div style="margin-top:8px"><b>' + esc(p.name) + '</b>: ' + (!p.ok ? '<span class="hb-bad">' + esc(p.error) + '</span>' : !p.schedulerEnabled ? 'scheduler is switched off on this player (nothing is watched)' : p.windows.length ? '<ul style="margin:4px 0 0 18px;padding:0">' + p.windows.map((w) => '<li>' + esc(w.playlist) + ' &nbsp; ' + f(w.start) + ' → ' + f(w.end) + (w.stop ? ' · ' + esc(w.stop) : '') + '</li>').join('') + '</ul>' : 'no repeating playlist in the next 2 days – nothing to watch') + '</div>').join('') : 'No players yet.';
+      } catch (err) { out.textContent = err.message; } finally { b.disabled = false; }
+    });
     $('#n-add').addEventListener('click', () => { readNotify(); n.channels.push({ id: '', type: $('#n-addtype').value, name: '', enabled: true, cfg: {}, secretSet: [] }); drawChannels(); });
     $('#ntf-body').querySelector('[data-nsave]').addEventListener('click', (e) => saveNotify(e.currentTarget));
   }

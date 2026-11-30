@@ -94,6 +94,15 @@ def make(ip):
                 return self.send('<html><title>Baldrick Signals</title></html>', 'text/html')
             if ip in ('127.0.0.11', '127.0.0.12'):   # FPP (.12 is in remote mode)
                 if p == '/api/system/info': return self.send(json.dumps({'HostName': 'MockFPP' if ip.endswith('.11') else 'RemoteFPP', 'Platform': 'Raspberry Pi', 'Variant': 'Pi 4', 'Version': '9.0', 'Branch': 'master', 'Mode': 'player', 'uuid': 'mock-uuid-' + ip[-2:]}))
+                if p.startswith('/api/fppd/schedule/range'):
+                    import time as _t
+                    n = int(_t.time())
+                    items = [
+                        {'id': 0, 'enabled': True, 'overridden': False, 'type': 'playlist', 'playlist': 'Turn on Switches', 'startTime': n - 600, 'endTime': n + 600, 'repeat': False, 'stopTypeStr': 'Hard'},
+                        {'id': 4, 'enabled': True, 'overridden': False, 'type': 'playlist', 'playlist': '2026 Christmas', 'startTime': n - 1800, 'endTime': n + 3600, 'repeat': True, 'stopTypeStr': 'Graceful'},
+                        {'id': 5, 'enabled': True, 'overridden': False, 'type': 'command', 'command': 'All Lights Off', 'startTime': n + 100, 'endTime': n + 100, 'repeat': False},
+                    ]
+                    return self.send(json.dumps({'status': 'OK', 'schedule': {'enabled': 1, 'entries': [], 'items': items}}))
                 if p == '/api/fppd/status': return self.send(json.dumps({'fppd': 'running', 'mode_name': 'player' if ip.endswith('.11') else 'remote', 'status_name': 'playing' if STATE['playing'] else 'idle', 'current_playlist': {'playlist': 'Main Show' if STATE['playing'] else ''}, 'current_sequence': 'jingle.fseq', 'seconds_played': 42, 'seconds_remaining': 118, 'volume': STATE['vol'], 'version': '9.0', 'branch': 'master', 'uptime': '2 days', 'sensors': [{'label': 'CPU', 'valueType': 'Temperature', 'value': 51.2}], 'warnings': [], 'scheduler': {'enabled': 1, 'nextPlaylist': {'playlistName': 'Main Show', 'scheduledStartTimeStr': 'Today @ 17:00'}}}))
                 if p.startswith('/api/command/'): STATE['cmds'] = STATE.get('cmds', []) + [p]; return self.send('{"status":"OK"}')
                 if ip.endswith('.11') and p.startswith('/api/configfile/plugin.fpp-BigButtons.json'):

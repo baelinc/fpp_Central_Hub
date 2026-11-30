@@ -396,6 +396,11 @@ try {
                 $what = $cmd . (isset($args['playlist']) ? ' "' . $args['playlist'] . '"' : '') . (isset($args['value']) ? ' ' . $args['value'] : '') . (isset($args['outlet']) && $args['outlet'] !== '*' ? ' (outlet ' . $args['outlet'] . ')' : '');
                 hub_log($d['name'] . ': ' . $what . ($ok ? '' : ' - FAILED'), $ok ? 'info' : 'warn', $id);
             }
+            if ($ok && $d['kind'] === 'fpp' && in_array($cmd, array('stop', 'stopgraceful', 'lights_off'), true)) {
+                HubStore::mutateState(function (&$s) use ($id) { // so a show you stopped on purpose is not reported as "not playing"
+                    $s['stops'][$id] = time();
+                });
+            }
             $resp = array('ok' => $ok, 'msg' => $msg);
             if (($d['kind'] === 'plug' || $d['kind'] === 'sensor') && is_array($data)) {
                 $resp['status'] = $data;
@@ -552,6 +557,18 @@ try {
             $cfg = HubStore::load();
             HubMonitor::ensureRunning($cfg);
             hub_out(array('ok' => true, 'config' => hub_pub($cfg), 'monitor' => HubMonitor::running()));
+
+        case 'notify_schedule':
+            $res = array();
+            $now = time();
+            foreach ($cfg['devices'] as $d) {
+                if ($d['kind'] !== 'fpp' || !empty($d['hidden'])) {
+                    continue;
+                }
+                list($okw, $err, $wins, $schedOn) = HubNotify::showWindows($d, $now - 3600, $now + 2 * 86400);
+                $res[] = array('id' => $d['id'], 'name' => $d['name'], 'ok' => $okw, 'error' => $err, 'schedulerEnabled' => $schedOn, 'windows' => array_slice($wins, 0, 8));
+            }
+            hub_out(array('ok' => true, 'players' => $res, 'now' => $now));
 
         case 'notify_test':
             $types = HubNotify::types();

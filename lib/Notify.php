@@ -63,7 +63,7 @@ class HubNotify
             'delayMin' => 3,
             'repeatMin' => 0,
             'tempC' => 75,
-            'events' => array('offline' => true, 'online' => true, 'fppd' => true, 'watchdog' => true, 'temp' => true, 'sensor' => true),
+            'events' => array('offline' => true, 'online' => true, 'fppd' => true, 'noshow' => true, 'watchdog' => true, 'temp' => true, 'sensor' => true),
             'quiet' => array('enabled' => false, 'start' => '22:00', 'end' => '07:00', 'urgent' => true),
             'muted' => array(),
             'link' => '',
@@ -357,6 +357,40 @@ class HubNotify
         return array($any, $errs);
     }
 
+    // ------------------------------------------------------------------ schedule watching
+
+    /**
+     * Ask an FPP for the scheduled windows between $from and $to during which a playlist must keep playing
+     * (enabled playlist/sequence entries whose Repeat is "Immediate"). One-shot task entries are ignored on purpose.
+     * Uses FPP's own schedule preview, so holidays, sunrise/sunset and priorities are already worked out.
+     * Returns array(ok, error, windows[ playlist, start, end, stop ], schedulerEnabled).
+     */
+    public static function showWindows(array $d, $from, $to)
+    {
+        $r = HubNet::http(HubDrivers::base($d) . '/api/fppd/schedule/range?start=' . (int) $from . '&end=' . (int) $to, 'GET', null, 6000);
+        if ($r['code'] === 404) {
+            return array(false, 'This FPP is too old to preview its schedule - update FPP to use this check', array(), true);
+        }
+        if ($r['code'] !== 200) {
+            return array(false, 'The schedule request failed (HTTP ' . $r['code'] . ')', array(), true);
+        }
+        $j = json_decode($r['body'], true);
+        if (!is_array($j) || !isset($j['schedule']['items'])) {
+            return array(false, 'Unexpected schedule reply from FPP', array(), true);
+        }
+        $out = array();
+        foreach ($j['schedule']['items'] as $it) {
+            if (!is_array($it) || empty($it['enabled']) || !empty($it['overridden']) || !in_array(isset($it['type']) ? $it['type'] : '', array('playlist', 'sequence'), true) || empty($it['repeat'])) {
+                continue;
+            }
+            $out[] = array('playlist' => isset($it['playlist']) ? $it['playlist'] : '', 'start' => (int) $it['startTime'], 'end' => (int) $it['endTime'], 'stop' => isset($it['stopTypeStr']) ? $it['stopTypeStr'] : '');
+        }
+        usort($out, function ($a, $b) {
+            return $a['start'] - $b['start'];
+        });
+        return array(true, '', $out, !isset($j['schedule']['enabled']) || !empty($j['schedule']['enabled']));
+    }
+
     // ------------------------------------------------------------------ alert engine (called by the monitor)
 
     public static function quietNow(array $n, $now)
@@ -421,7 +455,7 @@ class HubNotify
             }
             $st = $statuses[$id];
             $s = isset($N['dev'][$id]) && is_array($N['dev'][$id]) ? $N['dev'][$id] : array();
-            $s = array_replace(array('off' => 0, 'offLast' => 0, 'upSince' => 0, 'plugOff' => 0, 'plugOffSent' => 0, 'fppd' => 0, 'fppdSent' => 0, 'hot' => 0, 'hotSent' => 0, 'issue' => '', 'issueT' => 0, 'issueSent' => ''), $s);
+            $s = array_replace(array('off' => 0, 'offLast' => 0, 'upSince' => 0, 'plugOff' => 0, 'plugOffSent' => 0, 'fppd' => 0, 'fppdSent' => 0, 'hot' => 0, 'hotSent' => 0, 'issue' => '', 'issueT' => 0, 'issueSent' => '', 'winT' => 0, 'win' => 0, 'winEnd' => 0, 'winName' => '', 'idleT' => 0, 'noshowSent' => 0, 'noshowLast' => 0), $s);
             $online = !empty($st['online']);
             $since = isset($st['since']) ? (int) $st['since'] : $now;
             $det = isset($st['detail']) && is_array($st['detail']) ? $st['detail'] : array();
@@ -493,6 +527,58 @@ class HubNotify
                 }
                 $s['fppd'] = 0;
                 $s['fppdSent'] = 0;
+            }
+
+            // a repeating scheduled show that should be playing but is not
+            if ($d['kind'] === 'fpp' && !empty($n['events']['noshow'])) {
+                $mode = isset($det['mode']) ? $det['mode'] : '';
+                $playing = isset($det['state']) && $det['state'] === 'playing';
+                $canPlay = !in_array($mode, array('remote', 'bridge'), true) && !(isset($det['fppd']) && $det['fppd'] === false) && !(isset($det['schedEnabled']) && $det['schedEnabled'] === false);
+                if ($canPlay && !$playing) {
+                    if ($now - $s['winT'] >= 60) { // ask FPP what the schedule says (once a minute, only while idle)
+                        $s['winT'] = $now;
+                        $s['win'] = 0;
+                        list($okw, , $wins, $schedOn) = self::showWindows($d, $now, $now + 60);
+                        if ($okw && $schedOn) {
+                            foreach ($wins as $w) {
+                                if ($w['start'] <= $now && $w['end'] > $now) {
+                                    $s['win'] = $w['start'];
+                                    $s['winEnd'] = $w['end'];
+                                    $s['winName'] = $w['playlist'];
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if ($s['win'] && $now >= $s['winEnd']) {
+                        $s['win'] = 0;
+                    }
+                    if ($s['win']) {
+                        $s['idleT'] = $s['idleT'] ?: $now;
+                        $stops = HubStore::state();
+                        $stoppedByHub = isset($stops['stops'][$id]) && (int) $stops['stops'][$id] >= $s['win'];
+                        $idleFor = $now - max($s['win'], $s['idleT']);
+                        if (!$stoppedByHub && !$s['noshowSent'] && $idleFor >= max(60, $delay)) {
+                            self::raise($cfg, $N, 'noshow', $id, $d['name'] . ': show is not playing', '"' . $s['winName'] . '" is scheduled to be playing (until ' . date('g:i a', $s['winEnd']) . ') but ' . $d['name'] . ' has been idle for ' . self::dur($idleFor) . '.', true, 'bad');
+                            $s['noshowSent'] = $now;
+                            $s['noshowLast'] = $now;
+                        } elseif ($s['noshowSent'] && $rep > 0 && $now - $s['noshowLast'] >= $rep) {
+                            self::raise($cfg, $N, 'noshow', $id, $d['name'] . ': show is still not playing', '"' . $s['winName'] . '" should be playing.', true, 'bad');
+                            $s['noshowLast'] = $now;
+                        }
+                    } else {
+                        $s['idleT'] = 0;
+                        $s['noshowSent'] = 0;
+                    }
+                } else {
+                    if ($s['noshowSent'] && $playing) {
+                        self::raise($cfg, $N, 'noshow', $id, $d['name'] . ': show is playing again', '', false, 'ok');
+                    }
+                    $s['idleT'] = 0;
+                    $s['noshowSent'] = 0;
+                    $s['win'] = 0;
+                    $s['winT'] = 0;
+                }
             }
 
             // temperature

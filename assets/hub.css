@@ -296,3 +296,8 @@ body.hb-page .hub.kmode{padding:10px clamp(8px,1.5vw,24px) 18px}
 @media(max-width:560px){.hub.kmode .hb-clock{display:none}.hub.kmode .hb-ib{width:40px;height:40px}}
 .hb-ch{border:1px solid var(--bd);border-radius:12px;padding:12px;margin-top:10px;display:flex;flex-direction:column;gap:8px;background:var(--panel)}
 .hb-chkgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:6px 14px;margin-top:8px}
+.hb-howto{border:1px dashed var(--bd);border-radius:10px;padding:8px 12px;background:var(--panel)}
+.hb-howto summary{cursor:pointer;font-weight:700;font-size:13px}
+.hb-howto ol{margin:8px 0 8px 20px;padding:0;display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--tx)}
+.hb-links{display:flex;flex-wrap:wrap;gap:8px 16px}
+.hb-links a{color:var(--accent);font-weight:600;font-size:13px;text-decoration:underline}

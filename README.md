@@ -92,6 +92,52 @@ Pick one or more services (each has setup tips and a **Send test** button): **nt
 * Set a delay before alerting, optional repeat reminders, and untick any device you do not want alerts for.
 * Your FPP needs internet access to reach the service. With ntfy, use a long random topic name.
 
+### Setting up each notification service
+
+Pick **one or more** in Settings → Notifications → Add. Each service has a "How to set this up" box on that page with the same steps. Web pages change over time; if a screen looks different, use the service's own help.
+
+**ntfy – free, no account (easiest)**
+1. Install the ntfy app: [Android / iPhone downloads](https://docs.ntfy.sh/subscribe/phone/). Home page: [ntfy.sh](https://ntfy.sh).
+2. In the app tap **+ → Subscribe to topic**, enter the topic name the Hub filled in for you (a long random one), server `ntfy.sh`.
+3. In the Hub press **Send test**. Anyone who knows the topic name can read your alerts, so keep it private. You can also [run your own ntfy server](https://docs.ntfy.sh/install/).
+
+**Pushover – paid app, very reliable**
+1. [Create an account](https://pushover.net/signup), install the Pushover app, and log in (free trial, then a one-time purchase per phone type).
+2. Copy your **User Key** from the [Pushover dashboard](https://pushover.net).
+3. Log in, then [create an application/API token](https://pushover.net/apps/build) named "FPP Central Hub".
+4. Paste the user key and token into the Hub and press **Send test**.
+
+**Telegram – free**
+1. Install [Telegram](https://telegram.org) and sign in.
+2. Open [BotFather](https://t.me/BotFather), send `/newbot`, follow the prompts and copy the **bot token** ([bot basics](https://core.telegram.org/bots/features#botfather)).
+3. Open a chat with your new bot, press **Start**, and send it "hi".
+4. Find your **chat id**: in a browser open `https://api.telegram.org/bot<YOUR TOKEN>/getUpdates` and look for `"chat":{"id":123456789`. Paste token and id into the Hub, then **Send test**.
+
+**Discord – free, posts to a channel**
+1. Have a Discord server you manage ([Get Discord](https://discord.com/download); you can create a free server).
+2. Server settings → **Integrations → Webhooks → New Webhook**, choose the channel, then **Copy Webhook URL** ([Discord's webhook guide](https://support.discord.com/hc/en-us/articles/228383668-Intro-to-Webhooks)).
+3. Paste it into the Hub, press **Send test**, and keep notifications on for that channel in the Discord phone app.
+
+**Slack – free, posts to a channel**
+1. Have a Slack workspace ([create one free](https://slack.com/get-started)) and the Slack phone app.
+2. Go to [api.slack.com/apps](https://api.slack.com/apps) → **Create New App → From scratch**.
+3. Open **Incoming Webhooks**, switch it on, **Add New Webhook to Workspace**, pick the channel ([Slack's guide](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/)).
+4. Paste the `https://hooks.slack.com/services/...` URL into the Hub and press **Send test**.
+
+**Custom webhook – Home Assistant, Make, Zapier…**
+Create a webhook trigger in your tool ([Home Assistant](https://www.home-assistant.io/docs/automation/trigger/#webhook-trigger), [Make](https://www.make.com), [Zapier](https://zapier.com)), paste its URL into the Hub. The Hub POSTs JSON: `title`, `message`, `level`, `urgent`, `device`, `time`, `url`.
+
+**E-mail (SMTP)**
+* **Gmail:** turn on 2-Step Verification, create an [app password](https://myaccount.google.com/apppasswords). Server `smtp.gmail.com`, port `587`, STARTTLS, username = your Gmail address, password = the app password ([Google's SMTP settings](https://support.google.com/a/answer/176600)).
+* **Yahoo:** create an app password under [Account security](https://login.yahoo.com/account/security). Server `smtp.mail.yahoo.com`, port `465` SSL/TLS (or `587` STARTTLS).
+* **Outlook / Microsoft 365:** server `smtp-mail.outlook.com` (`smtp.office365.com` for 365), port `587`, STARTTLS. Microsoft is restricting simple password sign-in, so use Gmail or another provider if it fails.
+* Set **From** to your address and **Send to** to where alerts should go, press **Send test**, and turn on notifications in your phone's mail app. E-mail-to-text carrier addresses have been shut down by some carriers; use ntfy or SMS for reliable texts.
+
+**SMS text – Twilio (paid, small per-message cost)**
+1. [Sign up for Twilio](https://www.twilio.com/try-twilio) (free trial, no credit card) and verify your mobile number.
+2. In the [Twilio Console](https://console.twilio.com) copy your **Account SID** and **Auth Token**, and get a Twilio phone number (see [Twilio SMS help](https://www.twilio.com/docs/messaging)).
+3. In the Hub: **From** = your Twilio number, **To** = your mobile number, both like `+15551234567`. Press **Send test**. Trial accounts can only text numbers you verified, and US texting may need extra registration on a paid account.
+
 ## Android app (side-load)
 
 A native Android app lives in the `android/` folder. It connects to the Hub on your network and shows the same cards (FPP players/remotes, controllers, counters, smart plugs) with playlist start/stop, volume, test patterns, plug switches, "Lights off" for everything, scenes, scanning and the event log.

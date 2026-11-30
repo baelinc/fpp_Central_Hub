@@ -122,7 +122,7 @@
         out.innerHTML = r.players.length ? r.players.map((p) => '<div style="margin-top:8px"><b>' + esc(p.name) + '</b>: ' + (!p.ok ? '<span class="hb-bad">' + esc(p.error) + '</span>' : !p.schedulerEnabled ? 'scheduler is switched off on this player (nothing is watched)' : p.windows.length ? '<ul style="margin:4px 0 0 18px;padding:0">' + p.windows.map((w) => '<li>' + esc(w.playlist) + ' &nbsp; ' + f(w.start) + ' → ' + f(w.end) + (w.stop ? ' · ' + esc(w.stop) : '') + '</li>').join('') + '</ul>' : 'no repeating playlist in the next 2 days – nothing to watch') + '</div>').join('') : 'No players yet.';
       } catch (err) { out.textContent = err.message; } finally { b.disabled = false; }
     });
-    $('#n-add').addEventListener('click', () => { readNotify(); n.channels.push({ id: '', type: $('#n-addtype').value, name: '', enabled: true, cfg: {}, secretSet: [] }); drawChannels(); });
+    $('#n-add').addEventListener('click', () => { readNotify(); const ty = $('#n-addtype').value, cf = {}; if (ty === 'ntfy') cf.topic = 'fpp-hub-' + Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => b.toString(16).padStart(2, '0')).join(''); n.channels.push({ id: '', type: ty, name: '', enabled: true, cfg: cf, secretSet: [] }); drawChannels(); });
     $('#ntf-body').querySelector('[data-nsave]').addEventListener('click', (e) => saveNotify(e.currentTarget));
   }
   function drawChannels() {
@@ -131,7 +131,9 @@
     box.innerHTML = n.channels.map((c, i) => {
       const T = types[c.type];
       return '<div class="hb-ch" data-i="' + i + '"><div class="hb-row"><label class="hb-chk"><input type="checkbox" data-c="enabled"' + (c.enabled ? ' checked' : '') + '> <b>' + esc(T.label) + '</b></label><span class="hb-sp"></span><button class="hb-btn sm" data-c="test">' + icon('bell', 12) + ' Send test</button><button class="hb-btn sm danger" data-c="del">Remove</button></div>' +
-        '<div class="hb-hint">' + esc(T.help) + '</div><div class="hb-two">' +
+        '<div class="hb-hint">' + esc(T.help) + '</div>' +
+        '<details class="hb-howto"' + (c.cfg && Object.keys(c.cfg).some((k) => c.cfg[k]) || (c.secretSet || []).length ? '' : ' open') + '><summary>How to set this up</summary><ol>' + (T.steps || []).map((x) => '<li>' + esc(x) + '</li>').join('') + '</ol><div class="hb-links">' + (T.links || []).map((l) => '<a href="' + esc(l[1]) + '" target="_blank" rel="noopener">' + esc(l[0]) + ' ↗</a>').join('') + '</div></details>' +
+        '<div class="hb-two">' +
         '<label>Name<input data-c="name" value="' + esc(c.name || '') + '" placeholder="' + esc(T.label) + '"></label>' +
         T.fields.map((f) => '<label>' + esc(f.l) + (f.type === 'select'
           ? '<select data-f="' + f.k + '" class="hb-sel">' + Object.keys(f.options).map((o) => '<option value="' + o + '"' + ((c.cfg[f.k] || Object.keys(f.options)[0]) === o ? ' selected' : '') + '>' + esc(f.options[o]) + '</option>').join('') + '</select>'

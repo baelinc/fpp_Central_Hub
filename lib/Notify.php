@@ -6,52 +6,120 @@
  */
 class HubNotify
 {
-    /** Field schema per channel type (also drives the settings page). secret=true values are never sent back to the browser. */
+    /** Field schema + setup instructions per channel type (drives the settings page). secret=true values are never sent back to the browser. */
     public static function types()
     {
         $f = function ($k, $l, $o = array()) {
             return array_merge(array('k' => $k, 'l' => $l, 'type' => 'text', 'secret' => false, 'ph' => ''), $o);
         };
         return array(
-            'ntfy' => array('label' => 'ntfy (free push app)', 'help' => 'Install the free ntfy app (Android / iPhone), tap +, and subscribe to the same topic name you type here. Pick a long, hard-to-guess topic - anyone who knows it can read your alerts. The default server is ntfy.sh; use your own server URL if you self-host.', 'fields' => array(
-                $f('server', 'Server', array('ph' => 'https://ntfy.sh')),
-                $f('topic', 'Topic', array('ph' => 'my-light-show-4f9c2a7e')),
-                $f('token', 'Access token (only for protected topics)', array('type' => 'password', 'secret' => true)),
-            )),
-            'pushover' => array('label' => 'Pushover', 'help' => 'Pushover is a paid app (one-time fee). Create an application at pushover.net/apps to get an API token; your user key is on the Pushover home page. Urgent alerts are sent with high priority.', 'fields' => array(
-                $f('user', 'User key', array('type' => 'password', 'secret' => true)),
-                $f('token', 'Application API token', array('type' => 'password', 'secret' => true)),
-                $f('device', 'Device name (optional - blank = all devices)'),
-            )),
-            'telegram' => array('label' => 'Telegram bot', 'help' => 'In Telegram message @BotFather, send /newbot and copy the bot token. Send your new bot any message, then open https://api.telegram.org/bot<TOKEN>/getUpdates to find your numeric chat id (or use a group id).', 'fields' => array(
-                $f('token', 'Bot token', array('type' => 'password', 'secret' => true)),
-                $f('chat', 'Chat id', array('ph' => '123456789')),
-            )),
-            'discord' => array('label' => 'Discord channel', 'help' => 'In Discord: channel settings > Integrations > Webhooks > New Webhook > Copy Webhook URL.', 'fields' => array(
-                $f('url', 'Webhook URL', array('type' => 'password', 'secret' => true, 'ph' => 'https://discord.com/api/webhooks/...')),
-            )),
-            'slack' => array('label' => 'Slack channel', 'help' => 'Create an Incoming Webhook for your Slack workspace (api.slack.com/messaging/webhooks) and paste its URL.', 'fields' => array(
-                $f('url', 'Incoming webhook URL', array('type' => 'password', 'secret' => true, 'ph' => 'https://hooks.slack.com/services/...')),
-            )),
-            'webhook' => array('label' => 'Custom webhook (JSON)', 'help' => 'Sends a JSON POST: {"title","message","level","urgent","device","time","url"}. Works with Home Assistant, IFTTT, Make, Zapier, Node-RED and similar.', 'fields' => array(
-                $f('url', 'URL', array('type' => 'password', 'secret' => true, 'ph' => 'https://example.com/hook')),
-                $f('auth', 'Authorization header (optional)', array('type' => 'password', 'secret' => true, 'ph' => 'Bearer abc123')),
-            )),
-            'email' => array('label' => 'E-mail (SMTP)', 'help' => 'Use your mail provider\'s SMTP settings. Gmail / Outlook need an "app password", not your normal password. To get a text message for free, send to your carrier\'s e-mail-to-SMS address (for example 5551234567@vtext.com) or use the SMS channel.', 'fields' => array(
-                $f('host', 'SMTP server', array('ph' => 'smtp.gmail.com')),
-                $f('port', 'Port', array('type' => 'number', 'ph' => '587')),
-                $f('secure', 'Security', array('type' => 'select', 'options' => array('tls' => 'STARTTLS (587)', 'ssl' => 'SSL/TLS (465)', 'none' => 'None (25)'))),
-                $f('user', 'Username'),
-                $f('pass', 'Password', array('type' => 'password', 'secret' => true)),
-                $f('from', 'From address', array('ph' => 'hub@example.com')),
-                $f('to', 'Send to (comma separated)', array('ph' => 'you@example.com')),
-            )),
-            'sms' => array('label' => 'SMS text (Twilio)', 'help' => 'Needs a paid Twilio account and a Twilio phone number. Numbers use international format, for example +15551234567.', 'fields' => array(
-                $f('sid', 'Account SID'),
-                $f('token', 'Auth token', array('type' => 'password', 'secret' => true)),
-                $f('from', 'From (Twilio number)', array('ph' => '+15550001111')),
-                $f('to', 'To (your phone)', array('ph' => '+15551234567')),
-            )),
+            'ntfy' => array('label' => 'ntfy (free push app) - easiest', 'help' => 'Free, no account needed. You install an app and "subscribe" to a private topic name; the Hub sends to that topic.',
+                'steps' => array(
+                    'Install the free ntfy app on your phone (Android or iPhone) - the page below has the store links.',
+                    'Open the app, tap +, choose "Subscribe to topic", type the topic name shown in the Topic box below (a random one is filled in for you) and keep the default server ntfy.sh.',
+                    'Back here press "Send test". Your phone should buzz within a few seconds.',
+                    'Treat the topic name like a password: anyone who knows it can read your alerts. Do not share it.',
+                ),
+                'links' => array(array('ntfy.sh home page', 'https://ntfy.sh'), array('Phone app downloads (Android / iPhone)', 'https://docs.ntfy.sh/subscribe/phone/'), array('Run your own server (optional)', 'https://docs.ntfy.sh/install/')),
+                'fields' => array(
+                    $f('server', 'Server', array('ph' => 'https://ntfy.sh')),
+                    $f('topic', 'Topic', array('ph' => 'fpp-hub-4f9c2a7e1b')),
+                    $f('token', 'Access token (only for protected topics)', array('type' => 'password', 'secret' => true)),
+                )),
+            'pushover' => array('label' => 'Pushover (paid app, very reliable)', 'help' => 'Pushover is a paid phone app (free trial, then a one-time purchase per phone type). Urgent alerts are sent at high priority.',
+                'steps' => array(
+                    'Create a free account at pushover.net/signup and install the Pushover app on your phone, then log in.',
+                    'Your "User Key" is shown at the top right of your Pushover dashboard - paste it into User key below.',
+                    'Log in, then open "Create an Application/API Token" (link below), name it "FPP Central Hub", accept the terms and create it. Paste the "API Token/Key" into Application API token below.',
+                    'Press "Send test".',
+                ),
+                'links' => array(array('Create a Pushover account', 'https://pushover.net/signup'), array('Create an application token', 'https://pushover.net/apps/build'), array('Pushover home / your user key', 'https://pushover.net')),
+                'fields' => array(
+                    $f('user', 'User key', array('type' => 'password', 'secret' => true)),
+                    $f('token', 'Application API token', array('type' => 'password', 'secret' => true)),
+                    $f('device', 'Device name (optional - blank = all your devices)'),
+                )),
+            'telegram' => array('label' => 'Telegram bot (free)', 'help' => 'Free. You make your own private bot in Telegram; the Hub messages you through it.',
+                'steps' => array(
+                    'Install Telegram on your phone and sign in (free account).',
+                    'In Telegram open the BotFather chat (link below), send /newbot, give it a name and a username ending in "bot". BotFather replies with a bot token - paste it into Bot token below.',
+                    'Open a chat with your new bot (search for its username), press Start and send it any message such as "hi".',
+                    'Find your chat id: in a web browser open https://api.telegram.org/bot<YOUR TOKEN>/getUpdates (put your token in place of <YOUR TOKEN>) and look for "chat":{"id": 123456789. Paste that number into Chat id. (Group chats have a negative number.)',
+                    'Press "Send test".',
+                ),
+                'links' => array(array('Open BotFather', 'https://t.me/BotFather'), array('Telegram bot basics', 'https://core.telegram.org/bots/features#botfather'), array('Get Telegram', 'https://telegram.org')),
+                'fields' => array(
+                    $f('token', 'Bot token', array('type' => 'password', 'secret' => true)),
+                    $f('chat', 'Chat id', array('ph' => '123456789')),
+                )),
+            'discord' => array('label' => 'Discord channel (free)', 'help' => 'Free. Posts alerts into a Discord channel; the Discord phone app notifies you. Good for sharing alerts with a team.',
+                'steps' => array(
+                    'You need a Discord account and a server you manage (you can create a free server in the Discord app: + > Create My Own).',
+                    'Open the server settings > Integrations > Webhooks > New Webhook (or channel settings > Integrations > Webhooks).',
+                    'Pick the channel to post in, name it "FPP Central Hub", then press "Copy Webhook URL".',
+                    'Paste the URL into Webhook URL below and press "Send test".',
+                    'Install the Discord phone app and keep notifications on for that channel.',
+                ),
+                'links' => array(array('Discord: intro to webhooks', 'https://support.discord.com/hc/en-us/articles/228383668-Intro-to-Webhooks'), array('Get Discord', 'https://discord.com/download')),
+                'fields' => array(
+                    $f('url', 'Webhook URL', array('type' => 'password', 'secret' => true, 'ph' => 'https://discord.com/api/webhooks/...')),
+                )),
+            'slack' => array('label' => 'Slack channel (free)', 'help' => 'Free. Posts alerts into a Slack channel; the Slack phone app notifies you.',
+                'steps' => array(
+                    'You need a Slack workspace (free at slack.com/get-started) and its phone app.',
+                    'Go to api.slack.com/apps (link below), choose "Create New App" > "From scratch", name it "FPP Central Hub" and pick your workspace.',
+                    'In the app\'s menu choose "Incoming Webhooks", switch it On, then "Add New Webhook to Workspace" and pick the channel for alerts.',
+                    'Copy the Webhook URL it shows (starts with https://hooks.slack.com/services/), paste it below and press "Send test".',
+                ),
+                'links' => array(array('Slack: sending messages with webhooks', 'https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/'), array('Create a Slack app', 'https://api.slack.com/apps'), array('Create a free Slack workspace', 'https://slack.com/get-started')),
+                'fields' => array(
+                    $f('url', 'Incoming webhook URL', array('type' => 'password', 'secret' => true, 'ph' => 'https://hooks.slack.com/services/...')),
+                )),
+            'webhook' => array('label' => 'Custom webhook (JSON) - for Home Assistant, Make, Zapier...', 'help' => 'For people who already use an automation tool. The Hub sends an HTTP POST with JSON to a URL you give it.',
+                'steps' => array(
+                    'In your automation tool create a "webhook" trigger and copy its URL (Home Assistant: an automation with a Webhook trigger; Make: "Custom webhook"; Zapier: "Webhooks by Zapier - Catch Hook").',
+                    'Paste the URL below. If the service needs a header such as "Bearer abc123", put it in Authorization header.',
+                    'The Hub sends: {"title", "message", "level", "urgent", "device", "time", "url"}. Press "Send test" to see it arrive, then build your action (push, light, siren...) from it.',
+                ),
+                'links' => array(array('Home Assistant webhooks', 'https://www.home-assistant.io/docs/automation/trigger/#webhook-trigger'), array('Make', 'https://www.make.com'), array('Zapier', 'https://zapier.com')),
+                'fields' => array(
+                    $f('url', 'URL', array('type' => 'password', 'secret' => true, 'ph' => 'https://example.com/hook')),
+                    $f('auth', 'Authorization header (optional)', array('type' => 'password', 'secret' => true, 'ph' => 'Bearer abc123')),
+                )),
+            'email' => array('label' => 'E-mail (SMTP)', 'help' => 'The Hub logs in to your mail provider and e-mails you. Your phone\'s mail app shows the alert. Most providers need an "app password" instead of your normal password.',
+                'steps' => array(
+                    'Gmail: turn on 2-Step Verification for your Google account, then create an app password (link below) and use it as Password. Server smtp.gmail.com, port 587, STARTTLS, username = your full Gmail address.',
+                    'Yahoo: create an app password in Account security (link below). Server smtp.mail.yahoo.com, port 465 with SSL/TLS (or 587 with STARTTLS), username = your Yahoo address.',
+                    'Outlook.com / Microsoft 365: server smtp-mail.outlook.com (smtp.office365.com for 365), port 587, STARTTLS. Microsoft is restricting simple password sign-in, so if this fails use Gmail or another provider.',
+                    'Other providers: look up "<your provider> SMTP settings" - you need the server, port, and whether it uses STARTTLS or SSL.',
+                    'From address = your address, Send to = where you want alerts (you can list several, separated by commas). Press "Send test", and make sure your phone\'s mail app has notifications on.',
+                    'Texts by e-mail ("carrier gateways" such as number@carrier-domain) have been shut down by some carriers and may not work for you; use ntfy or the SMS option for reliable texts.',
+                ),
+                'links' => array(array('Google app passwords', 'https://myaccount.google.com/apppasswords'), array('Yahoo account security (app passwords)', 'https://login.yahoo.com/account/security'), array('Gmail SMTP settings', 'https://support.google.com/a/answer/176600')),
+                'fields' => array(
+                    $f('host', 'SMTP server', array('ph' => 'smtp.gmail.com')),
+                    $f('port', 'Port', array('type' => 'number', 'ph' => '587')),
+                    $f('secure', 'Security', array('type' => 'select', 'options' => array('tls' => 'STARTTLS (usually port 587)', 'ssl' => 'SSL/TLS (usually port 465)', 'none' => 'None (port 25)'))),
+                    $f('user', 'Username'),
+                    $f('pass', 'Password', array('type' => 'password', 'secret' => true)),
+                    $f('from', 'From address', array('ph' => 'hub@example.com')),
+                    $f('to', 'Send to (comma separated)', array('ph' => 'you@example.com')),
+                )),
+            'sms' => array('label' => 'SMS text message (Twilio, paid)', 'help' => 'Real text messages through Twilio. Twilio charges a small amount per message plus a monthly fee for the phone number.',
+                'steps' => array(
+                    'Create an account at twilio.com/try-twilio (link below) and verify your own mobile number when asked.',
+                    'Open the Twilio Console (link below): your Account SID and Auth Token are on the main page. Paste them below.',
+                    'Get a Twilio phone number (the trial gives you one; it is under Phone Numbers in the console). Put it in From using international format, e.g. +15550001111.',
+                    'Put your own mobile number in To, also international format, e.g. +15551234567.',
+                    'Press "Send test". Trial accounts can only text numbers you have verified. For ongoing US texting Twilio may ask you to complete a registration - see Twilio\'s own help.',
+                ),
+                'links' => array(array('Sign up for Twilio', 'https://www.twilio.com/try-twilio'), array('Twilio Console (SID and token)', 'https://console.twilio.com'), array('Twilio SMS help', 'https://www.twilio.com/docs/messaging')),
+                'fields' => array(
+                    $f('sid', 'Account SID'),
+                    $f('token', 'Auth token', array('type' => 'password', 'secret' => true)),
+                    $f('from', 'From (your Twilio number)', array('ph' => '+15550001111')),
+                    $f('to', 'To (your phone)', array('ph' => '+15551234567')),
+                )),
         );
     }
 

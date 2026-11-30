@@ -1070,7 +1070,7 @@
         if (!u.available) return;
         const b = document.createElement('div');
         b.className = 'hb-banner';
-        b.innerHTML = icon('download', 16) + '<span>Central Hub <b>v' + esc(u.latest) + '</b> is available (you have v' + esc(u.current) + ').</span><button class="hb-btn sm primary">Update now</button>';
+        b.innerHTML = icon('download', 16) + '<span>' + (u.changes ? 'A Central Hub update is available (you have v' + esc(u.current) + ').' : 'Central Hub <b>v' + esc(u.latest) + '</b> is available (you have v' + esc(u.current) + ').') + '</span><button class="hb-btn sm primary">Update now</button>';
         b.querySelector('button').addEventListener('click', () => H.updateFlow(u.latest));
         root.querySelector('.hb-app').prepend(b);
       }).catch(() => {});

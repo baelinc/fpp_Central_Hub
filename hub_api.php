@@ -507,20 +507,43 @@ try {
             $state = HubStore::state();
             $force = !empty($_GET['force']);
             $u = isset($state['update']) ? $state['update'] : array('t' => 0);
-            if ($force || time() - (int) $u['t'] > 6 * 3600) {
-                $r = HubNet::http('https://raw.githubusercontent.com/baelinc/fpp_Central_Hub/main/VERSION?t=' . time(), 'GET', null, 6000);
-                $latest = trim($r['body']);
-                if ($r['code'] === 200 && preg_match('/^\d+\.\d+\.\d+$/', $latest)) {
-                    $u = array('t' => time(), 'latest' => $latest);
-                    HubStore::mutateState(function (&$st2) use ($u) {
-                        $st2['update'] = $u;
-                    });
+            if ($force || time() - (int) $u['t'] > 3600) {
+                $dir = __DIR__;
+                $git = 'cd ' . escapeshellarg($dir) . ' && HOME=' . escapeshellarg(HubStore::dir()) . ' git -c safe.directory=' . escapeshellarg($dir) . ' ';
+                $remoteSha = '';
+                $localSha = '';
+                if (is_dir($dir . '/.git') && function_exists('shell_exec')) {
+                    // ask git itself (the same way FPP's Plugin Manager does) - this sees a new commit immediately
+                    $lr = (string) shell_exec('timeout 20 ' . $git . 'ls-remote origin refs/heads/main 2>/dev/null');
+                    if (preg_match('/^([0-9a-f]{40})\s/', $lr, $m)) {
+                        $remoteSha = $m[1];
+                    }
+                    $localSha = trim((string) shell_exec($git . 'rev-parse HEAD 2>/dev/null'));
+                }
+                // the version number of the newest release: GitHub's API is fresher than the raw-file CDN
+                $latest = '';
+                $r = HubNet::http('https://api.github.com/repos/baelinc/fpp_Central_Hub/contents/VERSION?ref=main&t=' . time(), 'GET', null, 6000, array('Accept: application/vnd.github.raw'));
+                if ($r['code'] === 200 && preg_match('/^\d+\.\d+\.\d+$/', trim($r['body']))) {
+                    $latest = trim($r['body']);
                 } else {
+                    $r = HubNet::http('https://raw.githubusercontent.com/baelinc/fpp_Central_Hub/main/VERSION?t=' . time() . mt_rand(), 'GET', null, 6000);
+                    if ($r['code'] === 200 && preg_match('/^\d+\.\d+\.\d+$/', trim($r['body']))) {
+                        $latest = trim($r['body']);
+                    }
+                }
+                if ($latest === '' && $remoteSha === '') {
                     hub_out(array('ok' => true, 'current' => HubStore::VERSION, 'latest' => null, 'available' => false, 'error' => 'Could not reach GitHub (does this device have internet access?)'));
                 }
+                $newer = $latest !== '' && version_compare($latest, HubStore::VERSION, '>');
+                $diff = $remoteSha !== '' && $localSha !== '' && $remoteSha !== $localSha;
+                $u = array('t' => time(), 'latest' => $latest !== '' ? $latest : HubStore::VERSION, 'available' => $newer || $diff, 'changes' => $diff && !$newer);
+                HubStore::mutateState(function (&$st2) use ($u) {
+                    $st2['update'] = $u;
+                });
             }
-            $latest = isset($u['latest']) ? $u['latest'] : null;
-            hub_out(array('ok' => true, 'current' => HubStore::VERSION, 'latest' => $latest, 'available' => $latest && version_compare($latest, HubStore::VERSION, '>')));
+            // a cached "update available" that was since applied by another route (e.g. FPP's Plugin Manager) is stale
+            $avail = !empty($u['available']) && (version_compare($u['latest'], HubStore::VERSION, '>') || !empty($u['changes']));
+            hub_out(array('ok' => true, 'current' => HubStore::VERSION, 'latest' => isset($u['latest']) ? $u['latest'] : null, 'available' => $avail, 'changes' => !empty($u['changes'])));
 
         case 'update_apply':
             $dir = __DIR__;

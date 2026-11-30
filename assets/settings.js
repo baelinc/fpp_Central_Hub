@@ -272,7 +272,7 @@
     let latest = null;
     $('#u-check').addEventListener('click', async () => {
       $('#u-msg').textContent = 'Checking…';
-      try { const u = await H.api('update_check', null, 'force=1'); latest = u.latest; $('#u-apply').hidden = !u.available; $('#u-msg').textContent = u.error || (u.available ? 'Version ' + u.latest + ' is available.' : 'You are up to date (v' + u.current + ').'); } catch (e) { $('#u-msg').textContent = e.message; }
+      try { const u = await H.api('update_check', null, 'force=1'); latest = u.latest; $('#u-apply').hidden = !u.available; $('#u-msg').textContent = u.error || (u.available ? (u.changes ? 'Newer changes are available (still v' + u.current + ').' : 'Version ' + u.latest + ' is available.') : 'You are up to date (v' + u.current + ').'); } catch (e) { $('#u-msg').textContent = e.message; }
     });
     $('#u-apply').addEventListener('click', () => H.updateFlow(latest));
   }

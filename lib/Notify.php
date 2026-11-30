@@ -137,7 +137,7 @@ class HubNotify
             'delayMin' => 3,
             'repeatMin' => 0,
             'tempC' => 75,
-            'events' => array('offline' => true, 'online' => true, 'fppd' => true, 'noshow' => true, 'watchdog' => true, 'temp' => true, 'sensor' => true),
+            'events' => array('offline' => true, 'online' => true, 'fppd' => true, 'noshow' => true, 'plugsched' => true, 'watchdog' => true, 'temp' => true, 'sensor' => true),
             'quiet' => array('enabled' => false, 'start' => '22:00', 'end' => '07:00', 'urgent' => true),
             'muted' => array(),
             'link' => '',
@@ -551,6 +551,93 @@ class HubNotify
         return $s >= 3600 ? floor($s / 3600) . ' h ' . floor(($s % 3600) / 60) . ' min' : ($s >= 120 ? floor($s / 60) . ' min' : $s . ' s');
     }
 
+    /** Minutes since the most recent occurrence of an HH:MM time (0-1439). */
+    private static function minsSince($hhmm, $now)
+    {
+        list($h, $m) = array_map('intval', explode(':', $hhmm));
+        $cur = (int) date('G', $now) * 60 + (int) date('i', $now);
+        return ($cur - ($h * 60 + $m) + 1440) % 1440;
+    }
+
+    /** The schedule time (HH:MM) of the most recent on/off edge, for the alert text. */
+    private static function lastEdge(array $plug, $edge, $now)
+    {
+        $best = null;
+        $bt = '';
+        foreach ($plug['schedules'] as $sc) {
+            $d = self::minsSince($sc[$edge], $now);
+            if ($best === null || $d < $best) {
+                $best = $d;
+                $bt = $sc[$edge];
+            }
+        }
+        return $bt === '' ? '' : date('g:i a', strtotime(date('Y-m-d', $now) . ' ' . $bt));
+    }
+
+    /** A schedule plug that is not in the state its schedule says: it did not turn on, or did not turn off. */
+    private static function plugSchedule(array $cfg, array $plug, array $st, array &$s, array &$N, array $n, $now)
+    {
+        $win = HubSchedule::plugWindow($plug, $now) === true;
+        if ($s['pw'] !== (int) $win) {
+            $s['pwSince'] = $s['pw'] === -1 ? $now - 6 * 3600 : $now; // schedule edge just passed (after a restart, trust recent manual changes)
+            $s['pw'] = (int) $win;
+        }
+        $state = !empty($st['online']) && isset($st['detail']['state']) ? $st['detail']['state'] : null;
+        $bad = '';
+        if ($win && $state === 'off') {
+            $bad = 'on';
+        } elseif (!$win && ($state === 'on' || $state === 'mixed')) {
+            $bad = 'off';
+        }
+        if ($bad !== '') { // somebody switched it by hand since the schedule last changed: that is on purpose
+            $stt = HubStore::state();
+            if (isset($stt['manual'][$plug['id']]) && (int) $stt['manual'][$plug['id']] >= $s['pwSince']) {
+                $bad = '';
+            }
+        }
+        if ($bad === '') {
+            if ($s['misSent']) {
+                self::raise($cfg, $N, 'plugsched', $plug['id'], $plug['name'] . ' is back on schedule', 'It is now ' . strtoupper($s['mis'] === 'on' ? 'ON' : 'OFF') . ' as scheduled.', false, 'ok');
+            }
+            $s['mis'] = '';
+            $s['misT'] = 0;
+            $s['misSent'] = 0;
+            return;
+        }
+        if ($s['mis'] !== $bad) {
+            $s['mis'] = $bad;
+            $s['misT'] = $now;
+            $s['misSent'] = 0;
+        }
+        $since = max($s['misT'], $s['pwSince']);
+        $wait = max(120, $n['delayMin'] * 60);
+        $rep = $n['repeatMin'] * 60;
+        $enf = false;
+        foreach ($plug['schedules'] as $sc) {
+            $enf = $enf || !empty($sc['enforce']);
+        }
+        $users = array();
+        foreach ($cfg['devices'] as $o) {
+            if (!empty($o['linkedPlug']['id']) && $o['linkedPlug']['id'] === $plug['id']) {
+                $users[] = $o['name'];
+            }
+        }
+        $powers = $users ? ' It powers ' . implode(', ', $users) . '.' : '';
+        $how = $enf ? ' The Hub tried to switch it itself and could not - see the activity log.' : ' This schedule is not enforced by the Hub, so whatever should switch the plug (its own timer, app or another schedule) did not run - or turn on "Enforce" for this schedule so the Hub does it.';
+        if (!$s['misSent'] && $now - $since >= $wait) {
+            if ($bad === 'on') {
+                self::raise($cfg, $N, 'plugsched', $plug['id'], $plug['name'] . ' did not turn on', '"' . $plug['name'] . '" was due to turn ON at ' . self::lastEdge($plug, 'on', $now) . ' but is still OFF after ' . self::dur($now - $since) . '.' . $powers . $how, true, 'bad');
+            } else {
+                self::raise($cfg, $N, 'plugsched', $plug['id'], $plug['name'] . ' did not turn off', '"' . $plug['name'] . '" was due to turn OFF at ' . self::lastEdge($plug, 'off', $now) . ' but is still ON after ' . self::dur($now - $since) . '.' . $powers . $how, false, 'warn');
+            }
+            $s['misSent'] = $now;
+            $s['misLast'] = $now;
+        } elseif ($s['misSent'] && $rep > 0 && $now - $s['misLast'] >= $rep) {
+            self::raise($cfg, $N, 'plugsched', $plug['id'], $plug['name'] . ' is still ' . ($bad === 'on' ? 'off' : 'on') . ' against its schedule', 'Off schedule for ' . self::dur($now - $since) . '.', $bad === 'on', $bad === 'on' ? 'bad' : 'warn');
+            $s['misLast'] = $now;
+        }
+    }
+
     /** Look at the latest statuses and queue alerts. $N is this engine's persistent state. */
     public static function process(array $cfg, array $statuses, array &$N, $now)
     {
@@ -577,11 +664,15 @@ class HubNotify
             }
             $st = $statuses[$id];
             $s = isset($N['dev'][$id]) && is_array($N['dev'][$id]) ? $N['dev'][$id] : array();
-            $s = array_replace(array('off' => 0, 'offLast' => 0, 'upSince' => 0, 'plugOff' => 0, 'plugOffSent' => 0, 'fppd' => 0, 'fppdSent' => 0, 'hot' => 0, 'hotSent' => 0, 'issue' => '', 'issueT' => 0, 'issueSent' => '', 'winT' => 0, 'win' => 0, 'winEnd' => 0, 'winName' => '', 'idleT' => 0, 'noshowSent' => 0, 'noshowLast' => 0), $s);
+            $s = array_replace(array('off' => 0, 'offLast' => 0, 'upSince' => 0, 'plugOff' => 0, 'plugOffSent' => 0, 'fppd' => 0, 'fppdSent' => 0, 'hot' => 0, 'hotSent' => 0, 'issue' => '', 'issueT' => 0, 'issueSent' => '', 'winT' => 0, 'win' => 0, 'winEnd' => 0, 'winName' => '', 'idleT' => 0, 'noshowSent' => 0, 'noshowLast' => 0, 'pw' => -1, 'pwSince' => 0, 'mis' => '', 'misT' => 0, 'misSent' => 0, 'misLast' => 0), $s);
             $online = !empty($st['online']);
             $since = isset($st['since']) ? (int) $st['since'] : $now;
             $det = isset($st['detail']) && is_array($st['detail']) ? $st['detail'] : array();
             $label = $d['name'] . (!empty($d['ip']) ? ' (' . $d['ip'] . ')' : '');
+
+            if ($d['kind'] === 'plug' && !empty($d['schedules'])) {
+                self::plugSchedule($cfg, $d, $st, $s, $N, $n, $now);
+            }
 
             list($exp, $plug) = HubMonitor::expectedUp($cfg, $d, $statuses, $now);
             if (!$exp) { // switched off on purpose: its plug is off, or its plug's schedule says it should be off
@@ -602,8 +693,11 @@ class HubNotify
                 if ($schedOn && $plugState === 'off') {
                     // the schedule says the power should be on but the plug is still off: the schedule did not run (or failed)
                     $s['plugOff'] = $s['plugOff'] ?: $now;
+                    $covered = !empty($n['events']['plugsched']) && !empty($plug['schedules']) && !in_array($plug['id'], $n['muted'], true); // the plug's own alert already explains this
                     if (!$s['plugOffSent'] && $now - $s['plugOff'] >= $delay) {
-                        self::raise($cfg, $N, 'offline', $id, $d['name'] . ' has no power', 'Its schedule says "' . $plug['name'] . '" should be ON, but the plug is still OFF, so ' . $label . ' cannot start. The scheduled turn-on may have failed.', true, 'bad');
+                        if (!$covered) {
+                            self::raise($cfg, $N, 'offline', $id, $d['name'] . ' has no power', 'Its schedule says "' . $plug['name'] . '" should be ON, but the plug is still OFF, so ' . $label . ' cannot start. The scheduled turn-on may have failed.', true, 'bad');
+                        }
                         $s['plugOffSent'] = $now;
                     }
                     $N['dev'][$id] = $s;

@@ -401,6 +401,11 @@ try {
                     $s['stops'][$id] = time();
                 });
             }
+            if ($ok && $d['kind'] === 'plug' && in_array($cmd, array('on', 'off', 'toggle', 'cycle'), true)) {
+                HubStore::mutateState(function (&$s) use ($id) { // a plug you switched by hand is not "off schedule"
+                    $s['manual'][$id] = time();
+                });
+            }
             $resp = array('ok' => $ok, 'msg' => $msg);
             if (($d['kind'] === 'plug' || $d['kind'] === 'sensor') && is_array($data)) {
                 $resp['status'] = $data;

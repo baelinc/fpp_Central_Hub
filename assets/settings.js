@@ -255,8 +255,8 @@
       e.target.value = '';
     });
     $('[data-clearlog]').addEventListener('click', async () => { await H.api('events_clear', {}); H.toast('Log cleared', 'ok'); });
-    const monRefresh = async () => { try { const m = await H.api('monitor_status'); $('#mon-st').innerHTML = (m.running ? '<span class="hb-ok">● Running</span> (last check ' + H.ago(m.heartbeat) + ' ago)' : '<span class="hb-bad">● Not running</span>') + ' · ssh client: ' + (m.ssh ? 'available' : '<span class="hb-bad">not installed – step 2 unavailable</span>') + (m.lastError ? '<br><span class="hb-bad">' + esc(m.lastError) + '</span>' : ''); } catch (e) { $('#mon-st').textContent = e.message; } };
-    root.querySelectorAll('[data-mon]').forEach((b) => b.addEventListener('click', async () => { b.disabled = true; try { await H.api('monitor_ctl', { op: b.dataset.mon }); } catch (e) { H.toast(e.message, 'err'); } b.disabled = false; monRefresh(); }));
+    const monRefresh = async () => { try { const m = await H.api('monitor_status'); $('#mon-st').innerHTML = (m.running ? '<span class="hb-ok">● Running</span> (last check ' + H.ago(m.heartbeat) + ' ago)' : '<span class="hb-bad">● Not running</span> (as ' + esc(m.user || '?') + ')') + ' · ssh client: ' + (m.ssh ? 'available' : '<span class="hb-bad">not installed – step 2 unavailable</span>') + (m.lastError ? '<br><span class="hb-bad">' + esc(m.lastError) + '</span>' : ''); } catch (e) { $('#mon-st').textContent = e.message; } };
+    root.querySelectorAll('[data-mon]').forEach((b) => b.addEventListener('click', async () => { b.disabled = true; try { const r = await H.api('monitor_ctl', { op: b.dataset.mon }); if (b.dataset.mon !== 'stop') { H.toast(r.running ? 'Background monitor is running' : 'Could not start the monitor' + (r.error ? ': ' + r.error : ''), r.running ? 'ok' : 'err'); } } catch (e) { H.toast(e.message, 'err'); } b.disabled = false; monRefresh(); setTimeout(monRefresh, 2500); setTimeout(monRefresh, 6000); }));
     monRefresh();
     kioskUrl();
     $('#k-qrsave').addEventListener('click', () => {

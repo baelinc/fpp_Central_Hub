@@ -331,7 +331,7 @@ class HubMonitor
 
     public static function running()
     {
-        return time() - self::heartbeat() < self::TICK * 4;
+        return time() - self::heartbeat() < self::TICK * 8; // generous: one slow round of checks must not look like a crash
     }
 
     private static function phpBin()
@@ -340,15 +340,82 @@ class HubMonitor
         return $b !== '' ? $b : '/usr/bin/php';
     }
 
+    public static function err($m)
+    {
+        @file_put_contents(HubStore::runtimeFile('monitor.err'), date('c') . ' ' . $m . "\n", FILE_APPEND);
+    }
+
+    /** A monitor that holds the lock but has not checked in for 5 minutes is stuck: end it so a fresh one can start. */
+    private static function killStuck()
+    {
+        $pf = HubStore::runtimeFile('monitor.pid');
+        $pid = is_file($pf) ? (int) @file_get_contents($pf) : 0;
+        if ($pid > 1 && time() - self::heartbeat() > 300 && is_dir('/proc/' . $pid)) {
+            $cmd = (string) @file_get_contents('/proc/' . $pid . '/cmdline');
+            if (strpos($cmd, 'monitor.php') !== false) {
+                if (function_exists('posix_kill')) {
+                    @posix_kill($pid, 9);
+                } else {
+                    @shell_exec('kill -9 ' . (int) $pid . ' 2>/dev/null');
+                }
+                self::err('ended a stuck monitor (pid ' . $pid . ')');
+                usleep(300000);
+            }
+        }
+    }
+
+    /** Start the monitor and wait briefly to see it check in. Returns true when it is running. */
     public static function start()
     {
-        if (!function_exists('shell_exec')) {
+        $dis = array_map('trim', explode(',', (string) ini_get('disable_functions')));
+        if (!function_exists('shell_exec') || in_array('shell_exec', $dis, true)) {
+            self::err('cannot start: PHP shell_exec is disabled on this system');
             return false;
         }
+        $dir = HubStore::dir();
+        if (!is_writable($dir)) {
+            self::err('cannot start: ' . $dir . ' is not writable by the web server user (' . self::who() . '). Fix once over SSH: sudo chown -R fpp:fpp ' . $dir . ' ' . dirname(__DIR__));
+            return false;
+        }
+        self::killStuck();
         $script = dirname(__DIR__) . '/monitor.php';
-        $cmd = 'cd ' . escapeshellarg(dirname(__DIR__)) . ' && (HUB_DATA_DIR=' . escapeshellarg(HubStore::dir()) . ' setsid ' . escapeshellarg(self::phpBin()) . ' ' . escapeshellarg($script) . ' >/dev/null 2>&1 &) ; sleep 1';
+        $out = HubStore::runtimeFile('monitor.out');
+        if (is_file($out) && filesize($out) > 100000) {
+            @unlink($out);
+        }
+        $cmd = 'cd ' . escapeshellarg(dirname(__DIR__)) . ' && (HUB_DATA_DIR=' . escapeshellarg($dir) . ' setsid ' . escapeshellarg(self::phpBin()) . ' ' . escapeshellarg($script) . ' >>' . escapeshellarg($out) . ' 2>&1 &)';
         @shell_exec($cmd);
-        return true;
+        for ($i = 0; $i < 20; $i++) { // up to ~6 s
+            usleep(300000);
+            if (self::running()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static function who()
+    {
+        if (function_exists('posix_geteuid') && function_exists('posix_getpwuid')) {
+            $u = @posix_getpwuid(posix_geteuid());
+            return $u && isset($u['name']) ? $u['name'] : 'unknown';
+        }
+        return (string) get_current_user();
+    }
+
+    /** Why the monitor is not running, as best we can tell (for the Settings page). */
+    public static function lastProblem()
+    {
+        foreach (array('monitor.err', 'monitor.out') as $n) {
+            $f = HubStore::runtimeFile($n);
+            if (is_file($f)) {
+                $l = array_filter(array_map('trim', array_slice(file($f), -3)));
+                if ($l) {
+                    return implode(' | ', $l);
+                }
+            }
+        }
+        return '';
     }
 
     public static function stop()
@@ -372,34 +439,47 @@ class HubMonitor
             $need = true;
         }
         if ($need && !self::running()) {
-            self::start();
+            $tf = HubStore::runtimeFile('monitor.try'); // do not retry on every page refresh
+            if (time() - (is_file($tf) ? (int) @file_get_contents($tf) : 0) >= 60) {
+                @file_put_contents($tf, (string) time());
+                self::start();
+            }
         }
     }
 
     public static function run()
     {
-        $lock = fopen(HubStore::runtimeFile('monitor.lock'), 'c');
-        if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
+        $lock = @fopen(HubStore::runtimeFile('monitor.lock'), 'c');
+        if (!$lock) {
+            self::err('cannot open ' . HubStore::runtimeFile('monitor.lock') . ' as user ' . self::who() . ' - fix once over SSH: sudo chown -R fpp:fpp ' . HubStore::dir());
+            return;
+        }
+        if (!flock($lock, LOCK_EX | LOCK_NB)) {
             return; // already running
         }
+        @file_put_contents(HubStore::runtimeFile('monitor.pid'), (string) getmypid());
+        @file_put_contents(HubStore::runtimeFile('monitor.hb'), (string) time()); // checked in right away, before the first round
         @unlink(HubStore::runtimeFile('monitor.stop'));
         $ver = trim((string) @file_get_contents(dirname(__DIR__) . '/VERSION'));
         while (true) {
+            @file_put_contents(HubStore::runtimeFile('monitor.hb'), (string) time());
             try {
                 self::tick();
             } catch (Throwable $e) {
                 @file_put_contents(HubStore::runtimeFile('monitor.err'), date('c') . ' ' . $e->getMessage() . ' @' . basename($e->getFile()) . ':' . $e->getLine() . "\n", FILE_APPEND);
             }
             @file_put_contents(HubStore::runtimeFile('monitor.hb'), (string) time());
-            if (is_file(HubStore::runtimeFile('monitor.stop'))) {
-                @unlink(HubStore::runtimeFile('monitor.stop'));
-                @unlink(HubStore::runtimeFile('monitor.hb'));
-                return;
-            }
             if (trim((string) @file_get_contents(dirname(__DIR__) . '/VERSION')) !== $ver) {
                 return; // updated on disk: exit; the dashboard/postStart restarts the new code
             }
-            sleep(self::TICK);
+            for ($i = 0; $i < self::TICK; $i++) { // wait in 1 s slices so Stop / Restart take effect quickly
+                if (is_file(HubStore::runtimeFile('monitor.stop'))) {
+                    @unlink(HubStore::runtimeFile('monitor.stop'));
+                    @unlink(HubStore::runtimeFile('monitor.hb'));
+                    return;
+                }
+                sleep(1);
+            }
         }
     }
 }

@@ -572,9 +572,9 @@ try {
             hub_out(array('ok' => $ok, 'output' => $out, 'error' => $err));
 
         case 'monitor_status':
-            $m = array('ok' => true, 'running' => HubMonitor::running(), 'heartbeat' => HubMonitor::heartbeat(), 'ssh' => HubSsh::available());
-            $ef = HubStore::runtimeFile('monitor.err');
-            $m['lastError'] = is_file($ef) ? trim(implode('', array_slice(file($ef), -1))) : '';
+            HubMonitor::ensureRunning($cfg);
+            $m = array('ok' => true, 'running' => HubMonitor::running(), 'heartbeat' => HubMonitor::heartbeat(), 'ssh' => HubSsh::available(), 'user' => HubMonitor::who());
+            $m['lastError'] = HubMonitor::running() ? '' : HubMonitor::lastProblem();
             hub_out($m);
 
         case 'notify_save':
@@ -630,7 +630,8 @@ try {
             if ($op === 'start' || $op === 'restart') {
                 HubMonitor::start();
             }
-            hub_out(array('ok' => true, 'running' => HubMonitor::running()));
+            $run = HubMonitor::running();
+            hub_out(array('ok' => true, 'running' => $run, 'error' => $run || $op === 'stop' ? '' : HubMonitor::lastProblem()));
 
         case 'ssh_test':
             $d = HubStore::find($cfg, isset($in['id']) ? $in['id'] : '');

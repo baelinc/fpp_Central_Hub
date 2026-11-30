@@ -2,6 +2,7 @@
 require_once __DIR__ . '/Drivers.php';
 require_once __DIR__ . '/Ssh.php';
 require_once __DIR__ . '/Schedule.php';
+require_once __DIR__ . '/Notify.php';
 
 /** Background monitor: records history, runs plug schedules and the recovery watchdog (API -> SSH -> power cycle). */
 class HubMonitor
@@ -170,6 +171,7 @@ class HubMonitor
         $W = HubStore::watch();
         $W['dev'] = isset($W['dev']) && is_array($W['dev']) ? $W['dev'] : array();
         $W['fired'] = isset($W['fired']) && is_array($W['fired']) ? $W['fired'] : array();
+        $W['notify'] = isset($W['notify']) && is_array($W['notify']) ? $W['notify'] : array();
 
         // 1) enforced plug schedules
         foreach ($cfg['devices'] as $p) {
@@ -241,6 +243,7 @@ class HubMonitor
 
                 if ($healthy) {
                     if ($dw['downSince']) {
+                        HubNotify::raise($cfg, $W['notify'], 'watchdog', $id, $d['name'] . ' recovered', 'Auto-recovery got it responding again after ' . gmdate('i:s', max(0, $now - $dw['downSince'])) . ' (reached step ' . $dw['step'] . ').', false, 'ok');
                         HubStore::logEvent('ok', 'Recovery: ' . $d['name'] . ' is responding again after ' . gmdate('i:s', max(0, $now - $dw['downSince'])) . ' (reached step ' . $dw['step'] . ')', $id);
                     }
                     $dw['state'] = 'ok';
@@ -273,6 +276,7 @@ class HubMonitor
                         }
                         if ($dw['state'] !== 'exhausted') {
                             HubStore::logEvent('warn', 'Recovery: all steps tried for ' . $d['name'] . ' - it still is not responding. Will retry in 30 minutes.', $id);
+                            HubNotify::raise($cfg, $W['notify'], 'watchdog', $id, 'Auto-recovery gave up on ' . $d['name'], 'Every recovery step was tried and ' . $d['name'] . ' still is not responding (' . $why . '). It needs a look. The Hub will try again in 30 minutes.', true, 'bad');
                         }
                         $dw['state'] = 'exhausted';
                         break;
@@ -296,6 +300,7 @@ class HubMonitor
                     $dw['msgT'] = $now;
                     HubStore::logEvent($tried ? 'warn' : 'info', 'Recovery ' . $d['name'] . ' [' . $why . '] step ' . $dw['step'] . '/' . count($steps) . ' ' . ($tried ? '' : '(skipped) ') . ucfirst($step) . ': ' . $msg, $id);
                     if ($tried) {
+                        HubNotify::raise($cfg, $W['notify'], 'watchdog', $id, 'Auto-recovery: ' . $d['name'], ucfirst($step) . ' step ' . $dw['step'] . '/' . count($steps) . ' (' . $why . '): ' . $msg, false, 'warn');
                         $dw['lastAct'] = $now;
                         break;
                     }
@@ -310,6 +315,9 @@ class HubMonitor
                 }
             }
         }
+        // 3) phone notifications (device problems found above + new statuses)
+        HubNotify::process($cfg, $statuses, $W['notify'], $now);
+        HubNotify::flush($cfg, $W['notify'], $now);
         HubStore::saveWatch($W);
     }
 
@@ -359,6 +367,9 @@ class HubMonitor
             if (!empty($d['watch']['enabled']) || !empty($d['schedules'])) {
                 $need = true;
             }
+        }
+        if (HubNotify::active($cfg)) {
+            $need = true;
         }
         if ($need && !self::running()) {
             self::start();

@@ -8,7 +8,7 @@
     "bugURL": "https://github.com/baelinc/fpp_Central_Hub/issues",
     "iconURL": "https://raw.githubusercontent.com/baelinc/fpp_Central_Hub/main/icon.png",
     "privacy": {
-        "summary": "A dashboard that runs on your player and talks only to devices on your own network (other FPP players, lighting controllers, smart plugs, counters). The only internet contact is an optional update check against this plugin's GitHub page. Nothing is sent to the author or any third party.",
+        "summary": "A dashboard that runs on your player and talks only to devices on your own network (other FPP players, lighting controllers, smart plugs, counters). Internet contact is limited to an optional update check against this plugin's GitHub page and, only if you turn on phone notifications, the alert service you choose. Nothing is sent to the author or any third party.",
         "sends": [
             {
                 "what": "status requests and the commands you press (start/stop playlist, volume, test pattern, lights off, plug on/off, Big Buttons / Announcement Assistant triggers)",
@@ -33,15 +33,21 @@
                 "to": "your own FPP players",
                 "when": "only if the watchdog is enabled and a device stops responding, or you use the SSH test",
                 "why": "to restart the device's software as an automatic recovery step"
+            },
+            {
+                "what": "alert messages: a short title and text with the device name, its IP address and what happened (offline, FPPD stopped, too hot, recovery steps), plus a link to your Hub page",
+                "to": "only the notification service(s) you set up: ntfy (ntfy.sh or your own server), Pushover, Telegram, Discord, Slack, your own webhook, your mail server, or Twilio (SMS)",
+                "when": "only if you enable Notifications and add a channel, and then only when something needs attention (or when you press Send test)",
+                "why": "to alert your phone about problems with your light show"
             }
         ],
         "collects": [
             {
-                "what": "your device list (names, addresses, types, notes), address ranges, scenes, options, and any device logins/passwords you enter (counter login, SSH password)",
+                "what": "your device list (names, addresses, types, notes), address ranges, scenes, options, and any device logins/passwords you enter (counter login, SSH password), and any notification service keys/tokens/passwords you enter",
                 "about": "household",
                 "keptDays": null,
                 "canDelete": true,
-                "where": "FPP config directory: fpp_Central_Hub.json (removed with the device or by deleting the file). Passwords are stored in this file in plain text and are never shown back in the web page."
+                "where": "FPP config directory: fpp_Central_Hub.json (removed with the device or by deleting the file). Passwords and tokens are stored in this file in plain text and are never shown back in the web page."
             },
             {
                 "what": "an activity log (latest 200 events: device online/offline, commands run, watchdog steps) and monitor state",

@@ -49,7 +49,13 @@ function hub_log($msg, $level = 'info', $devId = null)
 
 function hub_pub($cfg)
 {
-    return HubStore::publicConfig($cfg);
+    global $kioskReq;
+    $pub = HubStore::publicConfig($cfg);
+    $pub['notify'] = HubNotify::publicConf($cfg);
+    if (!empty($kioskReq)) {
+        unset($pub['notify']['channels']); // alert service details are for the settings page only
+    }
+    return $pub;
 }
 
 function hub_validate_ranges(array $ranges)
@@ -148,7 +154,7 @@ try {
                 $cfg = HubStore::load();
             }
             hub_out(array(
-                'ok' => true, 'config' => hub_pub($cfg), 'types' => HubDrivers::types(), 'defaultSignatures' => HubDrivers::defaultSignatures(),
+                'ok' => true, 'config' => hub_pub($cfg), 'types' => HubDrivers::types(), 'notifyTypes' => HubNotify::types(), 'defaultSignatures' => HubDrivers::defaultSignatures(),
                 'localSubnets' => HubNet::localSubnets(), 'localIp' => HubNet::localIp(), 'version' => HubStore::VERSION,
             ));
 
@@ -537,6 +543,39 @@ try {
             $ef = HubStore::runtimeFile('monitor.err');
             $m['lastError'] = is_file($ef) ? trim(implode('', array_slice(file($ef), -1))) : '';
             hub_out($m);
+
+        case 'notify_save':
+            $nin = isset($in['notify']) && is_array($in['notify']) ? $in['notify'] : hub_fail('No settings sent');
+            HubStore::mutate(function (&$c) use ($nin) {
+                $c['notify'] = HubNotify::merge(isset($c['notify']) && is_array($c['notify']) ? $c['notify'] : array(), $nin);
+            });
+            $cfg = HubStore::load();
+            HubMonitor::ensureRunning($cfg);
+            hub_out(array('ok' => true, 'config' => hub_pub($cfg), 'monitor' => HubMonitor::running()));
+
+        case 'notify_test':
+            $types = HubNotify::types();
+            $ch = isset($in['channel']) && is_array($in['channel']) ? $in['channel'] : hub_fail('No channel sent');
+            if (empty($ch['type']) || !isset($types[$ch['type']])) {
+                hub_fail('Unknown channel type');
+            }
+            $stored = array();
+            foreach (HubNotify::conf($cfg)['channels'] as $sc) {
+                if (!empty($ch['id']) && $sc['id'] === $ch['id'] && $sc['type'] === $ch['type']) {
+                    $stored = $sc['cfg'];
+                }
+            }
+            $vals = array();
+            foreach ($types[$ch['type']]['fields'] as $f) {
+                $v = isset($ch['cfg'][$f['k']]) ? trim((string) $ch['cfg'][$f['k']]) : '';
+                if ($v === '' && $f['secret'] && !empty($stored[$f['k']])) {
+                    $v = $stored[$f['k']];
+                }
+                $vals[$f['k']] = $v;
+            }
+            $link = isset($in['link']) && is_string($in['link']) && preg_match('#^https?://#', $in['link']) ? $in['link'] : '';
+            list($ok, $text) = HubNotify::send(array('type' => $ch['type'], 'cfg' => $vals), array('title' => 'Test from FPP Central Hub', 'body' => 'If you can read this, alerts will reach you. Sent ' . date('g:i a') . '.', 'level' => 'info', 'urgent' => false, 'url' => $link));
+            hub_out(array('ok' => $ok, 'msg' => $text, 'error' => $ok ? null : $text));
 
         case 'monitor_ctl':
             $op = isset($in['op']) ? $in['op'] : '';

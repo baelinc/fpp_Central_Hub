@@ -8,7 +8,7 @@
  */
 class HubStore
 {
-    const VERSION = '1.8.0';
+    const VERSION = '1.9.0';
 
     public static function dir()
     {
@@ -54,6 +54,7 @@ class HubStore
                 'sshDefaultUser' => 'fpp',
                 'sshDefaultPass' => 'falcon',
             ),
+            'notify' => array(),
             'devices' => array(),
             'ignored' => array(),
             'scenes' => array(),

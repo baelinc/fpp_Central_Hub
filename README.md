@@ -80,6 +80,17 @@ If the update says *insufficient permission*, run once over SSH: `sudo chown -R 
 ## Author
 Johnathan Evans
 
+## Phone notifications
+
+Settings → **Notifications** sends an alert to your phone when something needs attention: a device goes offline (or a controller's scheduled power did not come on), FPPD stops, a player runs hot, auto-recovery acts or gives up, or a counter/sensor has a problem. The background monitor does the checking, so it works with no page open.
+
+Pick one or more services (each has setup tips and a **Send test** button): **ntfy** (free, easiest), Pushover, Telegram, Discord, Slack, a custom JSON webhook, e-mail (SMTP) or Twilio SMS.
+
+* Controllers on a smart plug with a schedule are not reported while the schedule has them off; after the plug turns on they get their boot time first. If the schedule says ON but the plug stays OFF you get a "no power" alert.
+* **Quiet hours** hold alerts and send one summary when they end; urgent ones (player offline, FPPD stopped, no power, recovery gave up) can still come through.
+* Set a delay before alerting, optional repeat reminders, and untick any device you do not want alerts for.
+* Your FPP needs internet access to reach the service. With ntfy, use a long random topic name.
+
 ## Android app (side-load)
 
 A native Android app lives in the `android/` folder. It connects to the Hub on your network and shows the same cards (FPP players/remotes, controllers, counters, smart plugs) with playlist start/stop, volume, test patterns, plug switches, "Lights off" for everything, scenes, scanning and the event log.

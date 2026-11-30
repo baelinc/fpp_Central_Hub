@@ -9,7 +9,7 @@
     { k: 'sensor', title: 'Counters & sensors', ico: 'pulse', hint: 'The Christmas Lidar Counter (a Pi with a lidar sensor) and BaldrickSignals crowd boards.', ph: '192.168.1.0/24' },
     { k: 'plug', title: 'Smart plugs', ico: 'plug', hint: 'TP-Link Kasa (KP401 etc.), Tasmota and Shelly plugs – anything controlled locally, no cloud.', ph: '192.168.1.0/24' },
   ];
-  const NAV = [['net', 'Network ranges', 'search'], ['dev', 'Devices', 'list'], ['scn', 'Scenes', 'layers'], ['app', 'Appearance & behavior', 'sun'], ['kio', 'Kiosk & phone link', 'tv'], ['det', 'Detection rules', 'cpu'], ['bak', 'Backup & log', 'download'], ['rec', 'Auto-recovery', 'zap'], ['upd', 'Updates', 'refresh']];
+  const NAV = [['net', 'Network ranges', 'search'], ['dev', 'Devices', 'list'], ['scn', 'Scenes', 'layers'], ['app', 'Appearance & behavior', 'sun'], ['kio', 'Kiosk & phone link', 'tv'], ['det', 'Detection rules', 'cpu'], ['bak', 'Backup & log', 'download'], ['rec', 'Auto-recovery', 'zap'], ['ntf', 'Notifications', 'bell'], ['upd', 'Updates', 'refresh']];
   const S = { cfg: null, types: {}, boot: null, tab: 'net', dirty: false, status: {} };
   const $ = (s, r) => (r || root).querySelector(s);
   const abs = (rel) => new URL(rel, location.href).href;
@@ -74,15 +74,93 @@
       '<div class="hb-two"><label>Default SSH username<input id="o-su" value="' + esc(o.sshDefaultUser) + '" autocomplete="off"></label><label>Default SSH password<input id="o-sp" type="password" placeholder="' + (o.sshDefaultPassSet ? '•••••• (saved – leave blank to keep)' : 'password') + '" autocomplete="new-password"></label></div>' +
       '<p class="hb-hint">FPP\'s factory login is <span class="hb-mono">fpp</span> / <span class="hb-mono">falcon</span>. Devices set to “use default” use this login.</p>' +
       '<div class="hb-fs"><h4>Background monitor</h4><div id="mon-st" class="hb-hint">Checking…</div><div class="hb-row" style="margin-top:8px"><button class="hb-btn sm" data-mon="start">Start</button><button class="hb-btn sm" data-mon="restart">Restart</button><button class="hb-btn sm" data-mon="stop">Stop</button></div><p class="hb-hint">Starts automatically with FPP and whenever the dashboard is open. It also runs your <b>plug schedules</b>. Recovery actions appear in the Activity log.</p></div></div>' + saveBar('rec')));
+    panes.push(pane('ntf', '<h3>Phone notifications</h3><span class="hb-hint">Get a message on your phone when something needs attention. The background monitor checks your devices around the clock (even when no page is open) and sends the alerts. Your FPP needs internet access to reach the service you pick.</span><div id="ntf-body"></div>'));
     panes.push(pane('upd', '<h3>Updates</h3><span class="hb-hint">Created by Johnathan Evans · installed version <b>v' + esc(B.version) + '</b>. Checks github.com/baelinc/fpp_Central_Hub (the FPP needs internet access). FPP\'s Plugin Manager can also update this plugin.</span><div class="hb-row"><button class="hb-btn" id="u-check">' + icon('refresh', 16) + ' Check for updates</button><button class="hb-btn primary" id="u-apply" hidden>Update now</button></div><p class="hb-hint" id="u-msg" style="margin-top:10px"></p>'));
     $('#hb-panes').innerHTML = panes.join('');
     $('#o-theme').value = o.theme;
     $('#d-sig').value = JSON.stringify(S.cfg.signatures || S.boot.defaultSignatures, null, 1);
     renderDevices();
     renderScenes();
+    renderNotify();
     root.querySelectorAll('[data-r]').forEach((t) => validateRange(t.dataset.r));
     wire();
     show((function () { try { return sessionStorage.getItem('hbSetTab') || 'net'; } catch (e) { return 'net'; } })());
+  }
+
+  /* ------------------------------------------------------------- notifications */
+  const NT = { n: null };
+  const EVENTS = [['offline', 'A device goes offline (or its scheduled power did not come on)'], ['online', 'A device that was down comes back'], ['fppd', 'FPPD stops on a player'], ['watchdog', 'Auto-recovery restarts / power-cycles something, recovers it, or gives up'], ['temp', 'A player runs hot'], ['sensor', 'A counter or sensor needs attention']];
+  function renderNotify() {
+    const types = S.boot.notifyTypes;
+    NT.n = JSON.parse(JSON.stringify(S.cfg.notify));
+    const n = NT.n;
+    const typeOpts = Object.keys(types).map((k) => '<option value="' + k + '">' + esc(types[k].label) + '</option>').join('');
+    const devs = S.cfg.devices.filter((d) => !d.hidden);
+    $('#ntf-body').innerHTML =
+      '<div class="hb-form">' +
+      '<label class="hb-chk"><input type="checkbox" id="n-on"' + (n.enabled ? ' checked' : '') + '> <b>Send notifications</b></label>' +
+      '<div class="hb-fs"><h4>' + icon('bell', 17) + 'Where to send them</h4><div class="hb-hint">Add one or more. Every alert goes to all that are switched on.</div><div id="n-chs"></div>' +
+      '<div class="hb-row" style="margin-top:10px"><select id="n-addtype" class="hb-sel">' + typeOpts + '</select><button class="hb-btn" id="n-add">' + icon('plus', 14) + ' Add</button></div></div>' +
+      '<div class="hb-fs"><h4>What to alert on</h4>' + EVENTS.map((e) => '<label class="hb-chk"><input type="checkbox" data-ev="' + e[0] + '"' + (n.events[e[0]] ? ' checked' : '') + '> ' + e[1] + '</label>').join('') +
+      '<div class="hb-two" style="margin-top:8px"><label>Wait this many minutes before alerting<input id="n-delay" type="number" min="0" max="120" value="' + n.delayMin + '"></label><label>Repeat the reminder every (minutes, 0 = never)<input id="n-rep" type="number" min="0" max="1440" value="' + n.repeatMin + '"></label></div>' +
+      '<div class="hb-two"><label>Player temperature alert (°C)<input id="n-temp" type="number" min="30" max="120" value="' + n.tempC + '"></label><div></div></div>' +
+      '<p class="hb-hint">Controllers on a smart plug with a schedule are <b>not</b> reported while the schedule has them switched off. After the schedule turns the plug on, the Hub gives the device its boot time (the “boot grace” in its auto-recovery settings, 3 minutes by default) before calling it down. If the schedule says ON but the plug stays OFF, you get a specific “no power” alert instead.</p></div>' +
+      '<div class="hb-fs"><h4>Quiet hours</h4><label class="hb-chk"><input type="checkbox" id="n-q"' + (n.quiet.enabled ? ' checked' : '') + '> Hold alerts during quiet hours</label>' +
+      '<div class="hb-two"><label>From<input type="time" id="n-qs" value="' + esc(n.quiet.start) + '"></label><label>Until<input type="time" id="n-qe" value="' + esc(n.quiet.end) + '"></label></div>' +
+      '<label class="hb-chk"><input type="checkbox" id="n-qu"' + (n.quiet.urgent ? ' checked' : '') + '> Still send urgent alerts (a player offline, FPPD stopped, a controller with no power, auto-recovery gave up)</label>' +
+      '<p class="hb-hint">Everything else is held and delivered as one summary message when quiet hours end.</p></div>' +
+      '<div class="hb-fs"><h4>Which devices</h4><div class="hb-hint">Untick a device to stop alerts about it.</div><div class="hb-chkgrid">' +
+      (devs.length ? devs.map((d) => '<label class="hb-chk"><input type="checkbox" data-dev="' + esc(d.id) + '"' + (n.muted.indexOf(d.id) < 0 ? ' checked' : '') + '> ' + esc(d.name) + '</label>').join('') : '<span class="hb-hint">No devices yet.</span>') + '</div></div>' +
+      '</div>' + saveBar('ntf').replace('data-save="ntf"', 'data-nsave');
+    drawChannels();
+    $('#n-add').addEventListener('click', () => { readNotify(); n.channels.push({ id: '', type: $('#n-addtype').value, name: '', enabled: true, cfg: {}, secretSet: [] }); drawChannels(); });
+    $('#ntf-body').querySelector('[data-nsave]').addEventListener('click', (e) => saveNotify(e.currentTarget));
+  }
+  function drawChannels() {
+    const types = S.boot.notifyTypes, n = NT.n, box = $('#n-chs');
+    if (!n.channels.length) { box.innerHTML = '<div class="hb-hint" style="padding:8px 0">Nothing added yet – pick a service below. <b>ntfy</b> is the easiest and free.</div>'; return; }
+    box.innerHTML = n.channels.map((c, i) => {
+      const T = types[c.type];
+      return '<div class="hb-ch" data-i="' + i + '"><div class="hb-row"><label class="hb-chk"><input type="checkbox" data-c="enabled"' + (c.enabled ? ' checked' : '') + '> <b>' + esc(T.label) + '</b></label><span class="hb-sp"></span><button class="hb-btn sm" data-c="test">' + icon('bell', 12) + ' Send test</button><button class="hb-btn sm danger" data-c="del">Remove</button></div>' +
+        '<div class="hb-hint">' + esc(T.help) + '</div><div class="hb-two">' +
+        '<label>Name<input data-c="name" value="' + esc(c.name || '') + '" placeholder="' + esc(T.label) + '"></label>' +
+        T.fields.map((f) => '<label>' + esc(f.l) + (f.type === 'select'
+          ? '<select data-f="' + f.k + '" class="hb-sel">' + Object.keys(f.options).map((o) => '<option value="' + o + '"' + ((c.cfg[f.k] || Object.keys(f.options)[0]) === o ? ' selected' : '') + '>' + esc(f.options[o]) + '</option>').join('') + '</select>'
+          : '<input data-f="' + f.k + '" type="' + f.type + '" value="' + (f.secret ? '' : esc(c.cfg[f.k] || '')) + '" placeholder="' + esc(f.secret && (c.secretSet || []).indexOf(f.k) >= 0 ? '•••••• saved – leave blank to keep' : f.ph) + '" autocomplete="off">') + '</label>').join('') +
+        '</div></div>';
+    }).join('');
+    box.querySelectorAll('.hb-ch').forEach((el) => {
+      const i = +el.dataset.i;
+      el.querySelector('[data-c=del]').addEventListener('click', () => { readNotify(); NT.n.channels.splice(i, 1); drawChannels(); });
+      el.querySelector('[data-c=test]').addEventListener('click', async (e) => {
+        readNotify(); const b = e.currentTarget; b.disabled = true;
+        try { const r = await H.api('notify_test', { channel: NT.n.channels[i], link: abs(B.kioskUrl) }); H.toast(r.ok ? 'Test sent – check your phone' : (r.error || 'Failed'), r.ok ? 'ok' : 'err'); }
+        catch (err) { H.toast(err.message, 'err'); } finally { b.disabled = false; }
+      });
+    });
+  }
+  function readNotify() {
+    const n = NT.n;
+    n.enabled = $('#n-on').checked;
+    n.delayMin = +$('#n-delay').value || 0; n.repeatMin = +$('#n-rep').value || 0; n.tempC = +$('#n-temp').value || 75;
+    EVENTS.forEach((e) => { n.events[e[0]] = $('[data-ev="' + e[0] + '"]').checked; });
+    n.quiet = { enabled: $('#n-q').checked, start: $('#n-qs').value || '22:00', end: $('#n-qe').value || '07:00', urgent: $('#n-qu').checked };
+    n.muted = [...root.querySelectorAll('[data-dev]')].filter((c) => !c.checked).map((c) => c.dataset.dev);
+    root.querySelectorAll('#n-chs .hb-ch').forEach((el) => {
+      const c = n.channels[+el.dataset.i];
+      c.enabled = el.querySelector('[data-c=enabled]').checked; c.name = el.querySelector('[data-c=name]').value.trim();
+      c.cfg = {}; el.querySelectorAll('[data-f]').forEach((f) => { c.cfg[f.dataset.f] = f.value; });
+    });
+  }
+  async function saveNotify(btn) {
+    btn.disabled = true;
+    try {
+      readNotify(); NT.n.link = abs(B.kioskUrl);
+      const r = await H.api('notify_save', { notify: NT.n });
+      S.cfg = r.config; renderNotify();
+      H.toast('Notification settings saved' + (r.monitor ? '' : ' – starting the background monitor'), 'ok');
+      root.querySelectorAll('[data-saved]').forEach((e) => (e.textContent = 'Saved ' + new Date().toLocaleTimeString()));
+    } catch (e) { H.toast(e.message, 'err'); } finally { btn.disabled = false; }
   }
 
   /* ------------------------------------------------------------- behaviour */

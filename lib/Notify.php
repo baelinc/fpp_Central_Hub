@@ -1,0 +1,592 @@
+<?php
+/**
+ * FPP Central Hub - phone notifications.
+ * Channels (ntfy, Pushover, Telegram, Discord, Slack, generic webhook, e-mail, Twilio SMS) + the alert engine
+ * the background monitor calls every tick. Settings live in $cfg['notify'].
+ */
+class HubNotify
+{
+    /** Field schema per channel type (also drives the settings page). secret=true values are never sent back to the browser. */
+    public static function types()
+    {
+        $f = function ($k, $l, $o = array()) {
+            return array_merge(array('k' => $k, 'l' => $l, 'type' => 'text', 'secret' => false, 'ph' => ''), $o);
+        };
+        return array(
+            'ntfy' => array('label' => 'ntfy (free push app)', 'help' => 'Install the free ntfy app (Android / iPhone), tap +, and subscribe to the same topic name you type here. Pick a long, hard-to-guess topic - anyone who knows it can read your alerts. The default server is ntfy.sh; use your own server URL if you self-host.', 'fields' => array(
+                $f('server', 'Server', array('ph' => 'https://ntfy.sh')),
+                $f('topic', 'Topic', array('ph' => 'my-light-show-4f9c2a7e')),
+                $f('token', 'Access token (only for protected topics)', array('type' => 'password', 'secret' => true)),
+            )),
+            'pushover' => array('label' => 'Pushover', 'help' => 'Pushover is a paid app (one-time fee). Create an application at pushover.net/apps to get an API token; your user key is on the Pushover home page. Urgent alerts are sent with high priority.', 'fields' => array(
+                $f('user', 'User key', array('type' => 'password', 'secret' => true)),
+                $f('token', 'Application API token', array('type' => 'password', 'secret' => true)),
+                $f('device', 'Device name (optional - blank = all devices)'),
+            )),
+            'telegram' => array('label' => 'Telegram bot', 'help' => 'In Telegram message @BotFather, send /newbot and copy the bot token. Send your new bot any message, then open https://api.telegram.org/bot<TOKEN>/getUpdates to find your numeric chat id (or use a group id).', 'fields' => array(
+                $f('token', 'Bot token', array('type' => 'password', 'secret' => true)),
+                $f('chat', 'Chat id', array('ph' => '123456789')),
+            )),
+            'discord' => array('label' => 'Discord channel', 'help' => 'In Discord: channel settings > Integrations > Webhooks > New Webhook > Copy Webhook URL.', 'fields' => array(
+                $f('url', 'Webhook URL', array('type' => 'password', 'secret' => true, 'ph' => 'https://discord.com/api/webhooks/...')),
+            )),
+            'slack' => array('label' => 'Slack channel', 'help' => 'Create an Incoming Webhook for your Slack workspace (api.slack.com/messaging/webhooks) and paste its URL.', 'fields' => array(
+                $f('url', 'Incoming webhook URL', array('type' => 'password', 'secret' => true, 'ph' => 'https://hooks.slack.com/services/...')),
+            )),
+            'webhook' => array('label' => 'Custom webhook (JSON)', 'help' => 'Sends a JSON POST: {"title","message","level","urgent","device","time","url"}. Works with Home Assistant, IFTTT, Make, Zapier, Node-RED and similar.', 'fields' => array(
+                $f('url', 'URL', array('type' => 'password', 'secret' => true, 'ph' => 'https://example.com/hook')),
+                $f('auth', 'Authorization header (optional)', array('type' => 'password', 'secret' => true, 'ph' => 'Bearer abc123')),
+            )),
+            'email' => array('label' => 'E-mail (SMTP)', 'help' => 'Use your mail provider\'s SMTP settings. Gmail / Outlook need an "app password", not your normal password. To get a text message for free, send to your carrier\'s e-mail-to-SMS address (for example 5551234567@vtext.com) or use the SMS channel.', 'fields' => array(
+                $f('host', 'SMTP server', array('ph' => 'smtp.gmail.com')),
+                $f('port', 'Port', array('type' => 'number', 'ph' => '587')),
+                $f('secure', 'Security', array('type' => 'select', 'options' => array('tls' => 'STARTTLS (587)', 'ssl' => 'SSL/TLS (465)', 'none' => 'None (25)'))),
+                $f('user', 'Username'),
+                $f('pass', 'Password', array('type' => 'password', 'secret' => true)),
+                $f('from', 'From address', array('ph' => 'hub@example.com')),
+                $f('to', 'Send to (comma separated)', array('ph' => 'you@example.com')),
+            )),
+            'sms' => array('label' => 'SMS text (Twilio)', 'help' => 'Needs a paid Twilio account and a Twilio phone number. Numbers use international format, for example +15551234567.', 'fields' => array(
+                $f('sid', 'Account SID'),
+                $f('token', 'Auth token', array('type' => 'password', 'secret' => true)),
+                $f('from', 'From (Twilio number)', array('ph' => '+15550001111')),
+                $f('to', 'To (your phone)', array('ph' => '+15551234567')),
+            )),
+        );
+    }
+
+    public static function defaults()
+    {
+        return array(
+            'enabled' => false,
+            'channels' => array(),
+            'delayMin' => 3,
+            'repeatMin' => 0,
+            'tempC' => 75,
+            'events' => array('offline' => true, 'online' => true, 'fppd' => true, 'watchdog' => true, 'temp' => true, 'sensor' => true),
+            'quiet' => array('enabled' => false, 'start' => '22:00', 'end' => '07:00', 'urgent' => true),
+            'muted' => array(),
+            'link' => '',
+        );
+    }
+
+    public static function conf(array $cfg)
+    {
+        $d = self::defaults();
+        $n = isset($cfg['notify']) && is_array($cfg['notify']) ? $cfg['notify'] : array();
+        $n = array_replace($d, $n);
+        $n['events'] = array_replace($d['events'], is_array($n['events']) ? $n['events'] : array());
+        $n['quiet'] = array_replace($d['quiet'], is_array($n['quiet']) ? $n['quiet'] : array());
+        foreach (array('channels', 'muted') as $k) {
+            if (!is_array($n[$k])) {
+                $n[$k] = array();
+            }
+        }
+        return $n;
+    }
+
+    public static function active(array $cfg)
+    {
+        $n = self::conf($cfg);
+        if (!$n['enabled']) {
+            return false;
+        }
+        foreach ($n['channels'] as $c) {
+            if (!empty($c['enabled'])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Copy of the settings safe to show in the browser: secret values removed, "secretSet" lists which were filled in. */
+    public static function publicConf(array $cfg)
+    {
+        $n = self::conf($cfg);
+        $types = self::types();
+        foreach ($n['channels'] as $i => $c) {
+            $set = array();
+            if (isset($types[$c['type']])) {
+                foreach ($types[$c['type']]['fields'] as $f) {
+                    if ($f['secret']) {
+                        if (!empty($c['cfg'][$f['k']])) {
+                            $set[] = $f['k'];
+                        }
+                        unset($n['channels'][$i]['cfg'][$f['k']]);
+                    }
+                }
+            }
+            $n['channels'][$i]['secretSet'] = $set;
+        }
+        return $n;
+    }
+
+    /** Validate + merge settings from the browser. Blank secret fields keep the stored value. */
+    public static function merge(array $old, array $in)
+    {
+        $o = self::conf(array('notify' => $old));
+        $types = self::types();
+        $n = self::defaults();
+        $n['enabled'] = !empty($in['enabled']);
+        $n['delayMin'] = max(0, min(120, (int) (isset($in['delayMin']) ? $in['delayMin'] : $n['delayMin'])));
+        $n['repeatMin'] = max(0, min(1440, (int) (isset($in['repeatMin']) ? $in['repeatMin'] : 0)));
+        $n['tempC'] = max(30, min(120, (int) (isset($in['tempC']) ? $in['tempC'] : $n['tempC'])));
+        foreach (array_keys($n['events']) as $k) {
+            $n['events'][$k] = !empty($in['events'][$k]);
+        }
+        $q = isset($in['quiet']) && is_array($in['quiet']) ? $in['quiet'] : array();
+        $tm = function ($v, $def) {
+            return is_string($v) && preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $v) ? $v : $def;
+        };
+        $n['quiet'] = array('enabled' => !empty($q['enabled']), 'start' => $tm(isset($q['start']) ? $q['start'] : '', '22:00'), 'end' => $tm(isset($q['end']) ? $q['end'] : '', '07:00'), 'urgent' => !empty($q['urgent']));
+        $n['muted'] = isset($in['muted']) && is_array($in['muted']) ? array_values(array_filter(array_map('strval', $in['muted']))) : array();
+        $n['link'] = isset($in['link']) && is_string($in['link']) && preg_match('#^https?://#', $in['link']) ? substr($in['link'], 0, 300) : $o['link'];
+        $oldById = array();
+        foreach ($o['channels'] as $c) {
+            $oldById[$c['id']] = $c;
+        }
+        foreach ((isset($in['channels']) && is_array($in['channels']) ? $in['channels'] : array()) as $c) {
+            if (!is_array($c) || empty($c['type']) || !isset($types[$c['type']])) {
+                continue;
+            }
+            $id = !empty($c['id']) && preg_match('/^[A-Za-z0-9_-]{1,40}$/', $c['id']) ? $c['id'] : 'c' . substr(md5(uniqid('', true)), 0, 8);
+            $vals = array();
+            foreach ($types[$c['type']]['fields'] as $f) {
+                $v = isset($c['cfg'][$f['k']]) ? trim((string) $c['cfg'][$f['k']]) : '';
+                if ($v === '' && $f['secret'] && isset($oldById[$id]['cfg'][$f['k']]) && $oldById[$id]['type'] === $c['type']) {
+                    $v = $oldById[$id]['cfg'][$f['k']];
+                }
+                $vals[$f['k']] = substr($v, 0, 500);
+            }
+            $n['channels'][] = array('id' => $id, 'type' => $c['type'], 'name' => substr(trim((string) (isset($c['name']) ? $c['name'] : '')) ?: $types[$c['type']]['label'], 0, 60), 'enabled' => !empty($c['enabled']), 'cfg' => $vals);
+        }
+        return $n;
+    }
+
+    // ------------------------------------------------------------------ sending
+
+    private static function req($method, $url, $headers = array(), $body = null, $userpwd = null)
+    {
+        if (!function_exists('curl_init')) {
+            return array(0, '', 'PHP curl is not available');
+        }
+        $ch = curl_init($url);
+        curl_setopt_array($ch, array(CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 8, CURLOPT_TIMEOUT => 15, CURLOPT_CUSTOMREQUEST => $method, CURLOPT_HTTPHEADER => $headers, CURLOPT_FOLLOWLOCATION => false));
+        if ($body !== null) {
+            curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
+        }
+        if ($userpwd) {
+            curl_setopt($ch, CURLOPT_USERPWD, $userpwd);
+        }
+        $out = curl_exec($ch);
+        $err = $out === false ? curl_error($ch) : '';
+        $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        return array($code, (string) $out, $err);
+    }
+
+    private static function res($r, $what)
+    {
+        list($code, $body, $err) = $r;
+        if ($err !== '') {
+            return array(false, $what . ': ' . $err);
+        }
+        if ($code >= 200 && $code < 300) {
+            return array(true, 'sent');
+        }
+        $m = json_decode($body, true);
+        $detail = is_array($m) ? (isset($m['error']) ? (is_array($m['error']) ? json_encode($m['error']) : $m['error']) : (isset($m['description']) ? $m['description'] : (isset($m['message']) ? $m['message'] : ''))) : substr(trim(strip_tags($body)), 0, 120);
+        return array(false, $what . ' answered HTTP ' . $code . ($detail ? ': ' . $detail : ''));
+    }
+
+    /** Send one message through one channel. $m = title, body, level (info|ok|warn|bad), urgent, url. Returns array(ok, text). */
+    public static function send(array $ch, array $m)
+    {
+        $c = isset($ch['cfg']) && is_array($ch['cfg']) ? $ch['cfg'] : array();
+        $title = isset($m['title']) ? $m['title'] : 'FPP Central Hub';
+        $body = isset($m['body']) ? $m['body'] : '';
+        $urgent = !empty($m['urgent']);
+        $url = isset($m['url']) ? $m['url'] : '';
+        $level = isset($m['level']) ? $m['level'] : 'info';
+        try {
+            switch ($ch['type']) {
+                case 'ntfy':
+                    $srv = rtrim(trim(isset($c['server']) ? $c['server'] : '') ?: 'https://ntfy.sh', '/');
+                    $topic = trim(isset($c['topic']) ? $c['topic'] : '');
+                    if ($topic === '' || !preg_match('/^[A-Za-z0-9_.-]+$/', $topic)) {
+                        return array(false, 'Enter a topic name (letters, numbers, - and _ only)');
+                    }
+                    $h = array('Title: ' . preg_replace('/[^\x20-\x7E]/', '', $title) ?: 'FPP Central Hub', 'Priority: ' . ($urgent ? '5' : ($level === 'warn' || $level === 'bad' ? '4' : '3')), 'Tags: ' . ($level === 'ok' ? 'white_check_mark' : ($urgent ? 'rotating_light' : ($level === 'info' ? 'bulb' : 'warning'))));
+                    if ($url !== '') {
+                        $h[] = 'Click: ' . $url;
+                    }
+                    if (!empty($c['token'])) {
+                        $h[] = 'Authorization: Bearer ' . $c['token'];
+                    }
+                    return self::res(self::req('POST', $srv . '/' . $topic, $h, $body !== '' ? $body : $title), 'ntfy');
+                case 'pushover':
+                    $f = array('token' => isset($c['token']) ? $c['token'] : '', 'user' => isset($c['user']) ? $c['user'] : '', 'title' => $title, 'message' => $body !== '' ? $body : $title, 'priority' => $urgent ? 1 : 0);
+                    if (!empty($c['device'])) {
+                        $f['device'] = $c['device'];
+                    }
+                    if ($url !== '') {
+                        $f['url'] = $url;
+                        $f['url_title'] = 'Open Central Hub';
+                    }
+                    return self::res(self::req('POST', 'https://api.pushover.net/1/messages.json', array(), http_build_query($f)), 'Pushover');
+                case 'telegram':
+                    $f = array('chat_id' => isset($c['chat']) ? $c['chat'] : '', 'text' => $title . ($body !== '' ? "\n" . $body : '') . ($url !== '' ? "\n" . $url : ''), 'disable_notification' => $urgent ? 'false' : 'true');
+                    return self::res(self::req('POST', 'https://api.telegram.org/bot' . rawurlencode(isset($c['token']) ? $c['token'] : '') . '/sendMessage', array(), http_build_query($f)), 'Telegram');
+                case 'discord':
+                    $icon = $level === 'ok' ? '✅' : ($urgent ? '🚨' : ($level === 'info' ? '💡' : '⚠️'));
+                    return self::res(self::req('POST', isset($c['url']) ? $c['url'] : '', array('Content-Type: application/json'), json_encode(array('username' => 'FPP Central Hub', 'content' => $icon . ' **' . $title . '**' . ($body !== '' ? "\n" . $body : '') . ($url !== '' ? "\n" . $url : '')))), 'Discord');
+                case 'slack':
+                    return self::res(self::req('POST', isset($c['url']) ? $c['url'] : '', array('Content-Type: application/json'), json_encode(array('text' => '*' . $title . '*' . ($body !== '' ? "\n" . $body : '') . ($url !== '' ? "\n<" . $url . '|Open Central Hub>' : '')))), 'Slack');
+                case 'webhook':
+                    $h = array('Content-Type: application/json');
+                    if (!empty($c['auth'])) {
+                        $h[] = 'Authorization: ' . $c['auth'];
+                    }
+                    return self::res(self::req('POST', isset($c['url']) ? $c['url'] : '', $h, json_encode(array('title' => $title, 'message' => $body, 'level' => $level, 'urgent' => $urgent, 'device' => isset($m['device']) ? $m['device'] : '', 'time' => date('c'), 'url' => $url))), 'Webhook');
+                case 'sms':
+                    $sid = trim(isset($c['sid']) ? $c['sid'] : '');
+                    $txt = $title . ($body !== '' ? ' - ' . $body : '');
+                    return self::res(self::req('POST', 'https://api.twilio.com/2010-04-01/Accounts/' . rawurlencode($sid) . '/Messages.json', array(), http_build_query(array('From' => isset($c['from']) ? $c['from'] : '', 'To' => isset($c['to']) ? $c['to'] : '', 'Body' => substr($txt, 0, 300))), $sid . ':' . (isset($c['token']) ? $c['token'] : '')), 'Twilio');
+                case 'email':
+                    return self::smtp($c, '[FPP Hub] ' . $title, $body . ($url !== '' ? "\n\n" . $url : '') . "\n");
+            }
+        } catch (Throwable $e) {
+            return array(false, $e->getMessage());
+        }
+        return array(false, 'Unknown channel type');
+    }
+
+    private static function smtpRead($s)
+    {
+        $out = '';
+        while (($l = fgets($s, 1024)) !== false) {
+            $out .= $l;
+            if (strlen($l) < 4 || $l[3] !== '-') {
+                break;
+            }
+        }
+        return $out;
+    }
+
+    private static function smtpCmd($s, $cmd, $expect)
+    {
+        if ($cmd !== null) {
+            fwrite($s, $cmd . "\r\n");
+        }
+        $r = self::smtpRead($s);
+        if (strpos($expect, substr($r, 0, 3)) === false || $r === '') {
+            throw new Exception('Mail server said: ' . trim($r ?: 'no answer'));
+        }
+        return $r;
+    }
+
+    private static function smtp(array $c, $subject, $text)
+    {
+        $host = trim(isset($c['host']) ? $c['host'] : '');
+        $secure = isset($c['secure']) ? $c['secure'] : 'tls';
+        $port = (int) (isset($c['port']) && $c['port'] !== '' ? $c['port'] : ($secure === 'ssl' ? 465 : ($secure === 'none' ? 25 : 587)));
+        $from = trim(isset($c['from']) ? $c['from'] : '');
+        $to = array_filter(array_map('trim', explode(',', isset($c['to']) ? $c['to'] : '')));
+        if ($host === '' || $from === '' || !$to) {
+            return array(false, 'Fill in the SMTP server, From and Send-to addresses');
+        }
+        $s = @stream_socket_client(($secure === 'ssl' ? 'ssl://' : 'tcp://') . $host . ':' . $port, $en, $es, 12);
+        if (!$s) {
+            return array(false, 'Cannot connect to ' . $host . ':' . $port . ' (' . $es . ')');
+        }
+        stream_set_timeout($s, 12);
+        try {
+            self::smtpCmd($s, null, '220');
+            $me = gethostname() ?: 'fpp';
+            self::smtpCmd($s, 'EHLO ' . $me, '250');
+            if ($secure === 'tls') {
+                self::smtpCmd($s, 'STARTTLS', '220');
+                if (!@stream_socket_enable_crypto($s, true, STREAM_CRYPTO_METHOD_TLS_CLIENT)) {
+                    throw new Exception('Could not start an encrypted connection');
+                }
+                self::smtpCmd($s, 'EHLO ' . $me, '250');
+            }
+            if (!empty($c['user'])) {
+                self::smtpCmd($s, 'AUTH LOGIN', '334');
+                self::smtpCmd($s, base64_encode($c['user']), '334');
+                self::smtpCmd($s, base64_encode(isset($c['pass']) ? $c['pass'] : ''), '235');
+            }
+            self::smtpCmd($s, 'MAIL FROM:<' . $from . '>', '250');
+            foreach ($to as $t) {
+                self::smtpCmd($s, 'RCPT TO:<' . $t . '>', '250 251');
+            }
+            self::smtpCmd($s, 'DATA', '354');
+            $hdr = 'From: FPP Central Hub <' . $from . ">\r\nTo: " . implode(', ', $to) . "\r\nSubject: =?UTF-8?B?" . base64_encode($subject) . "?=\r\nDate: " . date('r') . "\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n";
+            $body = preg_replace('/^\./m', '..', str_replace(array("\r\n", "\r"), "\n", $text));
+            fwrite($s, $hdr . str_replace("\n", "\r\n", $body) . "\r\n.\r\n");
+            self::smtpCmd($s, null, '250');
+            @fwrite($s, "QUIT\r\n");
+            fclose($s);
+            return array(true, 'sent');
+        } catch (Throwable $e) {
+            @fclose($s);
+            return array(false, $e->getMessage());
+        }
+    }
+
+    /** Send through every enabled channel. Returns array(anyOk, array of "channel: problem"). */
+    public static function sendAll(array $cfg, array $m)
+    {
+        $n = self::conf($cfg);
+        if (empty($m['url']) && $n['link'] !== '') {
+            $m['url'] = $n['link'];
+        }
+        $any = false;
+        $errs = array();
+        foreach ($n['channels'] as $c) {
+            if (empty($c['enabled'])) {
+                continue;
+            }
+            list($ok, $t) = self::send($c, $m);
+            if ($ok) {
+                $any = true;
+            } else {
+                $errs[] = $c['name'] . ': ' . $t;
+            }
+        }
+        return array($any, $errs);
+    }
+
+    // ------------------------------------------------------------------ alert engine (called by the monitor)
+
+    public static function quietNow(array $n, $now)
+    {
+        $q = $n['quiet'];
+        if (empty($q['enabled'])) {
+            return false;
+        }
+        $mins = function ($s) {
+            list($h, $m) = array_map('intval', explode(':', $s));
+            return $h * 60 + $m;
+        };
+        $cur = (int) date('G', $now) * 60 + (int) date('i', $now);
+        $a = $mins($q['start']);
+        $b = $mins($q['end']);
+        if ($a === $b) {
+            return false;
+        }
+        return $a < $b ? ($cur >= $a && $cur < $b) : ($cur >= $a || $cur < $b);
+    }
+
+    /** Queue one alert. Does nothing if notifications are off or the device is muted. */
+    public static function raise(array $cfg, array &$N, $kind, $devId, $title, $body, $urgent = false, $level = 'warn')
+    {
+        $n = self::conf($cfg);
+        if (!self::active($cfg) || empty($n['events'][$kind]) || ($devId && in_array($devId, $n['muted'], true))) {
+            return;
+        }
+        $N['out'][] = array('t' => time(), 'title' => $title, 'body' => $body, 'urgent' => (bool) $urgent, 'level' => $level, 'dev' => (string) $devId, 'tries' => 0);
+        $N['out'] = array_slice($N['out'], -40);
+    }
+
+    private static function dur($s)
+    {
+        $s = max(0, (int) $s);
+        return $s >= 3600 ? floor($s / 3600) . ' h ' . floor(($s % 3600) / 60) . ' min' : ($s >= 120 ? floor($s / 60) . ' min' : $s . ' s');
+    }
+
+    /** Look at the latest statuses and queue alerts. $N is this engine's persistent state. */
+    public static function process(array $cfg, array $statuses, array &$N, $now)
+    {
+        if (!isset($N['dev']) || !is_array($N['dev'])) {
+            $N['dev'] = array();
+        }
+        if (!isset($N['out']) || !is_array($N['out'])) {
+            $N['out'] = array();
+        }
+        if (!isset($N['held']) || !is_array($N['held'])) {
+            $N['held'] = array();
+        }
+        if (!self::active($cfg)) {
+            $N['dev'] = array();
+            return;
+        }
+        $n = self::conf($cfg);
+        $delay = $n['delayMin'] * 60;
+        $rep = $n['repeatMin'] * 60;
+        foreach ($cfg['devices'] as $d) {
+            $id = $d['id'];
+            if (!empty($d['hidden']) || in_array($id, $n['muted'], true) || !isset($statuses[$id])) {
+                continue;
+            }
+            $st = $statuses[$id];
+            $s = isset($N['dev'][$id]) && is_array($N['dev'][$id]) ? $N['dev'][$id] : array();
+            $s = array_replace(array('off' => 0, 'offLast' => 0, 'upSince' => 0, 'plugOff' => 0, 'plugOffSent' => 0, 'fppd' => 0, 'fppdSent' => 0, 'hot' => 0, 'hotSent' => 0, 'issue' => '', 'issueT' => 0, 'issueSent' => ''), $s);
+            $online = !empty($st['online']);
+            $since = isset($st['since']) ? (int) $st['since'] : $now;
+            $det = isset($st['detail']) && is_array($st['detail']) ? $st['detail'] : array();
+            $label = $d['name'] . (!empty($d['ip']) ? ' (' . $d['ip'] . ')' : '');
+
+            list($exp, $plug) = HubMonitor::expectedUp($cfg, $d, $statuses, $now);
+            if (!$exp) { // switched off on purpose: its plug is off, or its plug's schedule says it should be off
+                $s['off'] = 0;
+                $s['upSince'] = 0;
+                $s['plugOff'] = 0;
+                $s['plugOffSent'] = 0;
+                $N['dev'][$id] = $s;
+                continue;
+            }
+            if (empty($s['upSince'])) {
+                $s['upSince'] = $now; // first moment it is supposed to be running (power just came on)
+            }
+            if (!$online) {
+                $grace = $plug ? (int) (isset($d['watch']['bootGrace']) ? $d['watch']['bootGrace'] : 180) : 0; // time to boot after its plug turns on
+                $schedOn = $plug && HubSchedule::plugWindow($plug, $now) === true;
+                $plugState = $plug && isset($statuses[$plug['id']]['detail']['state']) ? $statuses[$plug['id']]['detail']['state'] : '';
+                if ($schedOn && $plugState === 'off') {
+                    // the schedule says the power should be on but the plug is still off: the schedule did not run (or failed)
+                    $s['plugOff'] = $s['plugOff'] ?: $now;
+                    if (!$s['plugOffSent'] && $now - $s['plugOff'] >= $delay) {
+                        self::raise($cfg, $N, 'offline', $id, $d['name'] . ' has no power', 'Its schedule says "' . $plug['name'] . '" should be ON, but the plug is still OFF, so ' . $label . ' cannot start. The scheduled turn-on may have failed.', true, 'bad');
+                        $s['plugOffSent'] = $now;
+                    }
+                    $N['dev'][$id] = $s;
+                    continue;
+                }
+                $s['plugOff'] = 0;
+                $s['plugOffSent'] = 0;
+                $down = $now - max($since, $s['upSince'] + $grace);
+                if ($down >= $delay) {
+                    if (!$s['off']) {
+                        self::raise($cfg, $N, 'offline', $id, $d['name'] . ' is offline', $label . ' has not answered for ' . self::dur($down) . ($plug ? ' even though its power plug is on.' : '.'), $d['kind'] === 'fpp', 'bad');
+                        $s['off'] = $now;
+                        $s['offLast'] = $now;
+                    } elseif ($rep > 0 && $now - $s['offLast'] >= $rep) {
+                        self::raise($cfg, $N, 'offline', $id, $d['name'] . ' is still offline', 'Down for ' . self::dur($down) . '.', $d['kind'] === 'fpp', 'bad');
+                        $s['offLast'] = $now;
+                    }
+                }
+                $N['dev'][$id] = $s;
+                continue;
+            }
+            $s['plugOff'] = 0;
+            $s['plugOffSent'] = 0;
+            if ($s['off']) {
+                self::raise($cfg, $N, 'online', $id, $d['name'] . ' is back online', 'It was down for about ' . self::dur($now - $s['off'] + $delay) . '.', false, 'ok');
+                $s['off'] = 0;
+            }
+
+            // FPPD stopped
+            if ($d['kind'] === 'fpp' && isset($det['fppd']) && $det['fppd'] === false) {
+                $s['fppd'] = $s['fppd'] ?: $now;
+                if (!$s['fppdSent'] && $now - $s['fppd'] >= $delay) {
+                    self::raise($cfg, $N, 'fppd', $id, $d['name'] . ': FPPD is not running', 'The player is up but the Falcon Player service (fppd) has stopped, so nothing is playing.', true, 'bad');
+                    $s['fppdSent'] = $now;
+                    $s['fppdLast'] = $now;
+                } elseif ($s['fppdSent'] && $rep > 0 && $now - (isset($s['fppdLast']) ? $s['fppdLast'] : 0) >= $rep) {
+                    self::raise($cfg, $N, 'fppd', $id, $d['name'] . ': FPPD is still not running', '', true, 'bad');
+                    $s['fppdLast'] = $now;
+                }
+            } else {
+                if ($s['fppdSent']) {
+                    self::raise($cfg, $N, 'fppd', $id, $d['name'] . ': FPPD is running again', '', false, 'ok');
+                }
+                $s['fppd'] = 0;
+                $s['fppdSent'] = 0;
+            }
+
+            // temperature
+            if ($d['kind'] === 'fpp' && isset($det['temp']) && $det['temp'] !== null && (float) $det['temp'] > $n['tempC']) {
+                $s['hot'] = $s['hot'] ?: $now;
+                if (!$s['hotSent'] && $now - $s['hot'] >= 120) {
+                    self::raise($cfg, $N, 'temp', $id, $d['name'] . ' is running hot', 'CPU temperature is ' . round($det['temp']) . ' C (alert level ' . $n['tempC'] . ' C).', false, 'warn');
+                    $s['hotSent'] = $now;
+                }
+            } elseif (!isset($det['temp']) || $det['temp'] === null || (float) $det['temp'] < $n['tempC'] - 3) {
+                $s['hot'] = 0;
+                $s['hotSent'] = 0;
+            }
+
+            // counters / sensors
+            if ($d['kind'] === 'sensor') {
+                $issue = '';
+                if (!empty($det['login'])) {
+                    $issue = 'its login is needed or wrong - the Hub cannot read it';
+                } elseif ($d['type'] === 'lidar' && isset($det['running']) && $det['running'] === false) {
+                    $issue = 'the counter program has stopped';
+                } elseif ($d['type'] === 'lidar' && isset($det['sensorOk']) && $det['sensorOk'] === false) {
+                    $issue = 'the lidar sensor is reporting a fault';
+                }
+                if ($issue !== '') {
+                    if ($s['issue'] !== $issue) {
+                        $s['issue'] = $issue;
+                        $s['issueT'] = $now;
+                    }
+                    if ($s['issueSent'] !== $issue && $now - $s['issueT'] >= $delay) {
+                        self::raise($cfg, $N, 'sensor', $id, $d['name'] . ' needs attention', ucfirst($issue) . '.', false, 'warn');
+                        $s['issueSent'] = $issue;
+                    }
+                } else {
+                    if ($s['issueSent'] !== '') {
+                        self::raise($cfg, $N, 'sensor', $id, $d['name'] . ' is working again', '', false, 'ok');
+                    }
+                    $s['issue'] = '';
+                    $s['issueSent'] = '';
+                }
+            }
+            $N['dev'][$id] = $s;
+        }
+        $ids = array_column($cfg['devices'], 'id');
+        foreach (array_keys($N['dev']) as $k) {
+            if (!in_array($k, $ids, true)) {
+                unset($N['dev'][$k]);
+            }
+        }
+    }
+
+    /** Deliver queued alerts, holding non-urgent ones during quiet hours and sending a digest afterwards. */
+    public static function flush(array $cfg, array &$N, $now)
+    {
+        if (!self::active($cfg)) {
+            $N['out'] = array();
+            $N['held'] = array();
+            return;
+        }
+        $n = self::conf($cfg);
+        $quiet = self::quietNow($n, $now);
+        $send = array();
+        $keep = array();
+        foreach ($N['out'] as $m) {
+            if ($quiet && !($m['urgent'] && !empty($n['quiet']['urgent']))) {
+                $N['held'][] = $m;
+            } else {
+                $send[] = $m;
+            }
+        }
+        $N['held'] = array_slice($N['held'], -30);
+        if (!$quiet && $N['held']) {
+            $lines = array();
+            foreach ($N['held'] as $h) {
+                $lines[] = date('H:i', $h['t']) . '  ' . $h['title'];
+            }
+            array_unshift($send, array('t' => $now, 'title' => count($N['held']) . ' alert(s) during quiet hours', 'body' => implode("\n", array_slice($lines, 0, 15)), 'urgent' => false, 'level' => 'info', 'dev' => '', 'tries' => 0));
+            $N['held'] = array();
+        }
+        foreach ($send as $m) {
+            list($ok, $errs) = self::sendAll($cfg, $m);
+            if (!$ok) {
+                $m['tries'] = (isset($m['tries']) ? $m['tries'] : 0) + 1;
+                if ($m['tries'] < 4) {
+                    $keep[] = $m;
+                }
+                HubStore::logEvent('warn', 'Notification not delivered' . ($m['tries'] < 4 ? ' (will retry)' : ' (gave up)') . ': ' . ($errs ? implode('; ', $errs) : 'no channel enabled'));
+            } else {
+                $N['last'] = array('t' => $now, 'title' => $m['title']);
+                if ($errs) {
+                    HubStore::logEvent('warn', 'Notification problem: ' . implode('; ', $errs));
+                }
+            }
+        }
+        $N['out'] = $keep;
+    }
+}

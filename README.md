@@ -90,6 +90,7 @@ Pick one or more services (each has setup tips and a **Send test** button): **nt
 * **Quiet hours** hold alerts and send one summary when they end; urgent ones (player offline, FPPD stopped, no power, recovery gave up) can still come through.
 * **Show not playing**: the Hub reads each player's own schedule and alerts if an enabled *Playlist* entry with **Repeat = Immediate** should be playing but the player is idle (one-shot task entries such as turning switches on are ignored; a show you stopped from the Hub is not reported). Use **Check my schedule** on the Notifications page to see which shows are being watched. Needs a recent FPP (schedule preview).
 * Set a delay before alerting, optional repeat reminders, and untick any device you do not want alerts for.
+* **Certificate error** ("SSL certificate problem: unable to get local issuer certificate"): the FPP's list of trusted certificates is old or missing. SSH to the FPP and run `sudo apt-get update && sudo apt-get install --reinstall ca-certificates`, make sure the date/time is right (`date`), and test again. If you cannot fix it, tick **Skip the security-certificate check** on that channel (less secure: it no longer proves the server is genuine).
 * Your FPP needs internet access to reach the service. With ntfy, use a long random topic name.
 
 ### Setting up each notification service

@@ -12,7 +12,7 @@ class HubNotify
         $f = function ($k, $l, $o = array()) {
             return array_merge(array('k' => $k, 'l' => $l, 'type' => 'text', 'secret' => false, 'ph' => ''), $o);
         };
-        return array(
+        $types = array(
             'ntfy' => array('label' => 'ntfy (free push app) - easiest', 'help' => 'Free, no account needed. You install an app and "subscribe" to a private topic name; the Hub sends to that topic.',
                 'steps' => array(
                     'Install the free ntfy app on your phone (Android or iPhone) - the page below has the store links.',
@@ -121,6 +121,11 @@ class HubNotify
                     $f('to', 'To (your phone)', array('ph' => '+15551234567')),
                 )),
         );
+        $skip = array('k' => 'insecure', 'l' => 'Skip the security-certificate check (only if you get a "certificate" error you cannot fix - less secure)', 'type' => 'checkbox', 'secret' => false, 'ph' => '');
+        foreach ($types as $k => $t) {
+            $types[$k]['fields'][] = $skip;
+        }
+        return $types;
     }
 
     public static function defaults()
@@ -233,6 +238,27 @@ class HubNotify
 
     // ------------------------------------------------------------------ sending
 
+    private static $insecure = false;
+
+    /** First readable system CA bundle (FPP's PHP is sometimes not pointed at one). */
+    private static function caFile()
+    {
+        foreach (array('/etc/ssl/certs/ca-certificates.crt', '/etc/pki/tls/certs/ca-bundle.crt', '/etc/ssl/cert.pem', '/usr/local/share/certs/ca-root-nss.crt', '/etc/ssl/ca-bundle.pem') as $f) {
+            if (is_readable($f) && filesize($f) > 1000) {
+                return $f;
+            }
+        }
+        return '';
+    }
+
+    private static function certHelp($msg)
+    {
+        if (!preg_match('/certificate|SSL|TLS|issuer/i', $msg)) {
+            return $msg;
+        }
+        return $msg . ' - this FPP cannot verify the service\'s security certificate (its list of trusted certificates is old or missing, or its clock is wrong). Fix: open an SSH session to this FPP and run "sudo apt-get update && sudo apt-get install --reinstall ca-certificates" (and check the date with "date"), then try again. If that is not possible, tick "Skip the security-certificate check" on this channel.';
+    }
+
     private static function req($method, $url, $headers = array(), $body = null, $userpwd = null)
     {
         if (!function_exists('curl_init')) {
@@ -240,6 +266,12 @@ class HubNotify
         }
         $ch = curl_init($url);
         curl_setopt_array($ch, array(CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 8, CURLOPT_TIMEOUT => 15, CURLOPT_CUSTOMREQUEST => $method, CURLOPT_HTTPHEADER => $headers, CURLOPT_FOLLOWLOCATION => false));
+        if (self::$insecure) {
+            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+            curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);
+        } elseif (($ca = self::caFile()) !== '' && (!ini_get('curl.cainfo') || !is_readable(ini_get('curl.cainfo')))) {
+            curl_setopt($ch, CURLOPT_CAINFO, $ca);
+        }
         if ($body !== null) {
             curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
         }
@@ -247,7 +279,7 @@ class HubNotify
             curl_setopt($ch, CURLOPT_USERPWD, $userpwd);
         }
         $out = curl_exec($ch);
-        $err = $out === false ? curl_error($ch) : '';
+        $err = $out === false ? self::certHelp(curl_error($ch)) : '';
         $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
         curl_close($ch);
         return array($code, (string) $out, $err);
@@ -276,6 +308,7 @@ class HubNotify
         $urgent = !empty($m['urgent']);
         $url = isset($m['url']) ? $m['url'] : '';
         $level = isset($m['level']) ? $m['level'] : 'info';
+        self::$insecure = !empty($c['insecure']);
         try {
             switch ($ch['type']) {
                 case 'ntfy':
@@ -363,9 +396,13 @@ class HubNotify
         if ($host === '' || $from === '' || !$to) {
             return array(false, 'Fill in the SMTP server, From and Send-to addresses');
         }
-        $s = @stream_socket_client(($secure === 'ssl' ? 'ssl://' : 'tcp://') . $host . ':' . $port, $en, $es, 12);
+        $ssl = array('verify_peer' => empty($c['insecure']), 'verify_peer_name' => empty($c['insecure']));
+        if (empty($c['insecure']) && ($ca = self::caFile()) !== '') {
+            $ssl['cafile'] = $ca;
+        }
+        $s = @stream_socket_client(($secure === 'ssl' ? 'ssl://' : 'tcp://') . $host . ':' . $port, $en, $es, 12, STREAM_CLIENT_CONNECT, stream_context_create(array('ssl' => $ssl)));
         if (!$s) {
-            return array(false, 'Cannot connect to ' . $host . ':' . $port . ' (' . $es . ')');
+            return array(false, self::certHelp('Cannot connect to ' . $host . ':' . $port . ' (' . $es . ')'));
         }
         stream_set_timeout($s, 12);
         try {
@@ -375,7 +412,7 @@ class HubNotify
             if ($secure === 'tls') {
                 self::smtpCmd($s, 'STARTTLS', '220');
                 if (!@stream_socket_enable_crypto($s, true, STREAM_CRYPTO_METHOD_TLS_CLIENT)) {
-                    throw new Exception('Could not start an encrypted connection');
+                    throw new Exception(self::certHelp('Could not start an encrypted connection (certificate problem?)'));
                 }
                 self::smtpCmd($s, 'EHLO ' . $me, '250');
             }

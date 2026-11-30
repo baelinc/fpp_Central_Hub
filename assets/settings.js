@@ -135,7 +135,7 @@
         '<details class="hb-howto"' + (c.cfg && Object.keys(c.cfg).some((k) => c.cfg[k]) || (c.secretSet || []).length ? '' : ' open') + '><summary>How to set this up</summary><ol>' + (T.steps || []).map((x) => '<li>' + esc(x) + '</li>').join('') + '</ol><div class="hb-links">' + (T.links || []).map((l) => '<a href="' + esc(l[1]) + '" target="_blank" rel="noopener">' + esc(l[0]) + ' ↗</a>').join('') + '</div></details>' +
         '<div class="hb-two">' +
         '<label>Name<input data-c="name" value="' + esc(c.name || '') + '" placeholder="' + esc(T.label) + '"></label>' +
-        T.fields.map((f) => '<label>' + esc(f.l) + (f.type === 'select'
+        T.fields.map((f) => f.type === 'checkbox' ? '<label class="hb-chk" style="grid-column:1/-1"><input type="checkbox" data-f="' + f.k + '"' + (c.cfg[f.k] ? ' checked' : '') + '> ' + esc(f.l) + '</label>' : '<label>' + esc(f.l) + (f.type === 'select'
           ? '<select data-f="' + f.k + '" class="hb-sel">' + Object.keys(f.options).map((o) => '<option value="' + o + '"' + ((c.cfg[f.k] || Object.keys(f.options)[0]) === o ? ' selected' : '') + '>' + esc(f.options[o]) + '</option>').join('') + '</select>'
           : '<input data-f="' + f.k + '" type="' + f.type + '" value="' + (f.secret ? '' : esc(c.cfg[f.k] || '')) + '" placeholder="' + esc(f.secret && (c.secretSet || []).indexOf(f.k) >= 0 ? '•••••• saved – leave blank to keep' : f.ph) + '" autocomplete="off">') + '</label>').join('') +
         '</div></div>';
@@ -160,7 +160,7 @@
     root.querySelectorAll('#n-chs .hb-ch').forEach((el) => {
       const c = n.channels[+el.dataset.i];
       c.enabled = el.querySelector('[data-c=enabled]').checked; c.name = el.querySelector('[data-c=name]').value.trim();
-      c.cfg = {}; el.querySelectorAll('[data-f]').forEach((f) => { c.cfg[f.dataset.f] = f.value; });
+      c.cfg = {}; el.querySelectorAll('[data-f]').forEach((f) => { c.cfg[f.dataset.f] = f.type === 'checkbox' ? (f.checked ? '1' : '') : f.value; });
     });
   }
   async function saveNotify(btn) {

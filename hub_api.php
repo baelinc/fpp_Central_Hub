@@ -598,6 +598,11 @@ try {
             }
             hub_out(array('ok' => true, 'players' => $res, 'now' => $now));
 
+        case 'notify_explain':
+            $stx = HubMonitor::record($cfg, HubDrivers::statusAll($cfg));
+            $Wx = HubStore::watch();
+            hub_out(array('ok' => true) + HubNotify::explain($cfg, $stx, isset($Wx['notify']) && is_array($Wx['notify']) ? $Wx['notify'] : array(), time()));
+
         case 'notify_test':
             $types = HubNotify::types();
             $ch = isset($in['channel']) && is_array($in['channel']) ? $in['channel'] : hub_fail('No channel sent');

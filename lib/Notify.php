@@ -846,6 +846,60 @@ class HubNotify
         }
     }
 
+    /** Plain-language reasons why no alert has gone out (for the "Why no alert?" button). */
+    public static function explain(array $cfg, array $statuses, array $N, $now)
+    {
+        $n = self::conf($cfg);
+        $g = array();
+        $g[] = array(HubMonitor::running(), HubMonitor::running() ? 'The background monitor is running (last check ' . self::dur($now - HubMonitor::heartbeat()) . ' ago).' : 'The background monitor is NOT running, so nothing is being checked or sent. Open Settings > Auto-recovery and press Start.');
+        $on = 0;
+        foreach ($n['channels'] as $c) {
+            $on += !empty($c['enabled']) ? 1 : 0;
+        }
+        $g[] = array(!empty($n['enabled']), !empty($n['enabled']) ? 'Notifications are switched on.' : 'The "Send notifications" box is not ticked (or settings were not saved).');
+        $g[] = array($on > 0, $on > 0 ? $on . ' place(s) to send to are switched on.' : 'No notification service is switched on.');
+        $g[] = array(!empty($n['events']['offline']), !empty($n['events']['offline']) ? 'The "device goes offline" alert is on.' : 'The "A device goes offline" alert is unticked.');
+        $q = self::quietNow($n, $now);
+        $g[] = array(!$q, $q ? 'Quiet hours are active right now (' . $n['quiet']['start'] . '-' . $n['quiet']['end'] . '): only urgent alerts (a player offline, no power, FPPD stopped) are sent now; anything else - such as a controller offline - is held and sent as a summary when quiet hours end.' : 'Quiet hours are not active right now.');
+        $held = isset($N['held']) ? count($N['held']) : 0;
+        $out = isset($N['out']) ? count($N['out']) : 0;
+        if ($held || $out) {
+            $g[] = array(false, ($held ? $held . ' alert(s) are being held for quiet hours. ' : '') . ($out ? $out . ' alert(s) are waiting to be delivered (the last delivery failed - see the Activity log).' : ''));
+        }
+        $g[] = array(true, isset($N['last']['t']) ? 'Last alert sent: "' . $N['last']['title'] . '" ' . self::dur($now - $N['last']['t']) . ' ago.' : 'No alert has been sent yet by the monitor.');
+        $devs = array();
+        foreach ($cfg['devices'] as $d) {
+            $id = $d['id'];
+            $st = isset($statuses[$id]) ? $statuses[$id] : null;
+            if (!empty($d['hidden']) || !$st || !empty($st['online'])) {
+                continue;
+            }
+            $s = isset($N['dev'][$id]) && is_array($N['dev'][$id]) ? $N['dev'][$id] : array();
+            $L = array();
+            $why = '';
+            if (in_array($id, $n['muted'], true)) {
+                $why = 'You switched alerts off for this device (Which devices).';
+            } else {
+                list($exp, $plug) = HubMonitor::expectedUp($cfg, $d, $statuses, $now);
+                if (!$exp) {
+                    $ps = $plug && isset($statuses[$plug['id']]['detail']['state']) ? $statuses[$plug['id']]['detail']['state'] : '';
+                    $why = 'Not reported on purpose: its smart plug "' . ($plug ? $plug['name'] : '?') . '" is ' . ($ps === 'off' ? 'OFF' : 'scheduled off right now') . ', so the device is expected to be down.';
+                } elseif (!empty($s['off'])) {
+                    $why = 'An alert WAS queued ' . self::dur($now - $s['off']) . ' ago' . ($q && $d['kind'] !== 'fpp' ? ' (held by quiet hours)' : '') . '. If nothing arrived, check the Activity log for "Notification not delivered" and use Send test.';
+                } elseif (empty($s)) {
+                    $why = 'The monitor has not looked at this device yet (it may have just started).';
+                } else {
+                    $grace = $plug ? (int) (isset($d['watch']['bootGrace']) ? $d['watch']['bootGrace'] : 180) : 0;
+                    $started = max(isset($st['since']) ? (int) $st['since'] : $now, !empty($s['upSince']) ? (int) $s['upSince'] + $grace : 0);
+                    $wait = $started + $n['delayMin'] * 60 - $now;
+                    $why = $wait > 0 ? 'Still inside the waiting period - an alert goes out in about ' . self::dur($wait) . ' if it stays down.' : 'It has been down long enough; the alert should go out on the next check (every 15 s).';
+                }
+            }
+            $devs[] = array('name' => $d['name'] . (!empty($d['ip']) ? ' (' . $d['ip'] . ')' : ''), 'why' => $why);
+        }
+        return array('global' => $g, 'devices' => $devs);
+    }
+
     /** Deliver queued alerts, holding non-urgent ones during quiet hours and sending a digest afterwards. */
     public static function flush(array $cfg, array &$N, $now)
     {

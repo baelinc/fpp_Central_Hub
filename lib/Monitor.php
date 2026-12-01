@@ -159,6 +159,17 @@ class HubMonitor
 
     // ----------------------------------------------------------------------- tick
 
+    /** A section of the monitor round failed: say so in the Activity log (at most every 10 minutes per section) instead of silently skipping everything after it. */
+    private static function fault(array &$W, $where, $e)
+    {
+        self::err($where . ': ' . $e->getMessage() . ' @' . basename($e->getFile()) . ':' . $e->getLine());
+        $W['faults'] = isset($W['faults']) && is_array($W['faults']) ? $W['faults'] : array();
+        if (time() - (isset($W['faults'][$where]) ? (int) $W['faults'][$where] : 0) >= 600) {
+            $W['faults'][$where] = time();
+            HubStore::logEvent('warn', 'Background monitor problem in ' . $where . ': ' . $e->getMessage() . ' (' . basename($e->getFile()) . ':' . $e->getLine() . ')');
+        }
+    }
+
     public static function tick($now = null)
     {
         $now = $now ?: time();
@@ -174,150 +185,166 @@ class HubMonitor
         $W['notify'] = isset($W['notify']) && is_array($W['notify']) ? $W['notify'] : array();
 
         // 1) enforced plug schedules
-        foreach ($cfg['devices'] as $p) {
-            if ($p['kind'] !== 'plug' || empty($p['schedules'])) {
-                continue;
-            }
-            foreach (HubSchedule::dueEdges($p, $now) as $e) {
-                list($key, $edge) = $e;
-                if (isset($W['fired'][$key]) && $W['fired'][$key] >= 3) {
+        try {
+            foreach ($cfg['devices'] as $p) {
+                if ($p['kind'] !== 'plug' || empty($p['schedules'])) {
                     continue;
                 }
-                list($ok, $msg) = HubDrivers::act($cfg, $p, $edge, array('outlet' => '*'));
-                $W['fired'][$key] = $ok ? 99 : (isset($W['fired'][$key]) ? $W['fired'][$key] + 1 : 1);
-                HubStore::logEvent($ok ? 'info' : 'warn', 'Schedule: ' . $p['name'] . ' turned ' . $edge . ($ok ? '' : ' - FAILED: ' . $msg), $p['id']);
+                foreach (HubSchedule::dueEdges($p, $now) as $e) {
+                    list($key, $edge) = $e;
+                    if (isset($W['fired'][$key]) && $W['fired'][$key] >= 3) {
+                        continue;
+                    }
+                    list($ok, $msg) = HubDrivers::act($cfg, $p, $edge, array('outlet' => '*'));
+                    $W['fired'][$key] = $ok ? 99 : (isset($W['fired'][$key]) ? $W['fired'][$key] + 1 : 1);
+                    HubStore::logEvent($ok ? 'info' : 'warn', 'Schedule: ' . $p['name'] . ' turned ' . $edge . ($ok ? '' : ' - FAILED: ' . $msg), $p['id']);
+                }
             }
-        }
-        if (count($W['fired']) > 120) {
-            $W['fired'] = array_slice($W['fired'], -80, null, true);
+            if (count($W['fired']) > 120) {
+                $W['fired'] = array_slice($W['fired'], -80, null, true);
+            }
+        } catch (Throwable $e) {
+            self::fault($W, 'plug schedules', $e);
         }
 
         // 2) watchdog
-        if (!empty($cfg['options']['watchdogEnabled'])) {
-            foreach ($cfg['devices'] as $d) {
-                if (empty($d['watch']['enabled']) || !in_array($d['kind'], array('fpp', 'controller'), true) || !empty($d['local'])) {
-                    continue;
-                }
-                $id = $d['id'];
-                $w = array_replace(HubStore::defaultWatch(), $d['watch']);
-                $dw = isset($W['dev'][$id]) ? $W['dev'][$id] : array();
-                $dw = array_replace(array('state' => 'ok', 'downSince' => null, 'expSince' => null, 'step' => 0, 'lastAct' => 0, 'cycles' => array(), 'lastEl' => null, 'lastElT' => $now, 'msg' => '', 'msgT' => 0), $dw);
-                $st = isset($statuses[$id]) ? $statuses[$id] : array('online' => false);
+        try {
+            if (!empty($cfg['options']['watchdogEnabled'])) {
+                foreach ($cfg['devices'] as $d) {
+                    if (empty($d['watch']['enabled']) || !in_array($d['kind'], array('fpp', 'controller'), true) || !empty($d['local'])) {
+                        continue;
+                    }
+                    $id = $d['id'];
+                    $w = array_replace(HubStore::defaultWatch(), $d['watch']);
+                    $dw = isset($W['dev'][$id]) ? $W['dev'][$id] : array();
+                    $dw = array_replace(array('state' => 'ok', 'downSince' => null, 'expSince' => null, 'step' => 0, 'lastAct' => 0, 'cycles' => array(), 'lastEl' => null, 'lastElT' => $now, 'msg' => '', 'msgT' => 0), $dw);
+                    $st = isset($statuses[$id]) ? $statuses[$id] : array('online' => false);
 
-                list($expected, ) = self::expectedUp($cfg, $d, $statuses, $now);
-                if (!$expected) {
-                    $dw['state'] = 'off-expected';
-                    $dw['downSince'] = null;
-                    $dw['expSince'] = null;
-                    $dw['step'] = 0;
-                    $W['dev'][$id] = $dw;
-                    continue;
-                }
-                if (!$dw['expSince']) {
-                    $dw['expSince'] = $now;
-                }
+                    list($expected, ) = self::expectedUp($cfg, $d, $statuses, $now);
+                    if (!$expected) {
+                        $dw['state'] = 'off-expected';
+                        $dw['downSince'] = null;
+                        $dw['expSince'] = null;
+                        $dw['step'] = 0;
+                        $W['dev'][$id] = $dw;
+                        continue;
+                    }
+                    if (!$dw['expSince']) {
+                        $dw['expSince'] = $now;
+                    }
 
-                // health
-                $healthy = !empty($st['online']);
-                $why = 'no response';
-                if ($healthy && $d['kind'] === 'fpp') {
-                    $det = isset($st['detail']) ? $st['detail'] : array();
-                    if (isset($det['fppd']) && $det['fppd'] === false) {
-                        $healthy = false;
-                        $why = 'FPPD not running';
-                    } elseif (!empty($w['frozen']) && isset($det['state']) && $det['state'] === 'playing' && isset($det['elapsed'])) {
-                        if ($dw['lastEl'] !== null && $det['elapsed'] === $dw['lastEl']) {
-                            if ($now - $dw['lastElT'] >= (int) $w['freezeSec']) {
-                                $healthy = false;
-                                $why = 'playback frozen';
+                    // health
+                    $healthy = !empty($st['online']);
+                    $why = 'no response';
+                    if ($healthy && $d['kind'] === 'fpp') {
+                        $det = isset($st['detail']) ? $st['detail'] : array();
+                        if (isset($det['fppd']) && $det['fppd'] === false) {
+                            $healthy = false;
+                            $why = 'FPPD not running';
+                        } elseif (!empty($w['frozen']) && isset($det['state']) && $det['state'] === 'playing' && isset($det['elapsed'])) {
+                            if ($dw['lastEl'] !== null && $det['elapsed'] === $dw['lastEl']) {
+                                if ($now - $dw['lastElT'] >= (int) $w['freezeSec']) {
+                                    $healthy = false;
+                                    $why = 'playback frozen';
+                                }
+                            } else {
+                                $dw['lastEl'] = $det['elapsed'];
+                                $dw['lastElT'] = $now;
                             }
                         } else {
-                            $dw['lastEl'] = $det['elapsed'];
+                            $dw['lastEl'] = null;
                             $dw['lastElT'] = $now;
                         }
-                    } else {
-                        $dw['lastEl'] = null;
-                        $dw['lastElT'] = $now;
                     }
-                }
 
-                if ($healthy) {
-                    if ($dw['downSince']) {
-                        HubNotify::raise($cfg, $W['notify'], 'watchdog', $id, $d['name'] . ' recovered', 'Auto-recovery got it responding again after ' . gmdate('i:s', max(0, $now - $dw['downSince'])) . ' (reached step ' . $dw['step'] . ').', false, 'ok');
-                        HubStore::logEvent('ok', 'Recovery: ' . $d['name'] . ' is responding again after ' . gmdate('i:s', max(0, $now - $dw['downSince'])) . ' (reached step ' . $dw['step'] . ')', $id);
+                    if ($healthy) {
+                        if ($dw['downSince']) {
+                            HubNotify::raise($cfg, $W['notify'], 'watchdog', $id, $d['name'] . ' recovered', 'Auto-recovery got it responding again after ' . gmdate('i:s', max(0, $now - $dw['downSince'])) . ' (reached step ' . $dw['step'] . ').', false, 'ok');
+                            HubStore::logEvent('ok', 'Recovery: ' . $d['name'] . ' is responding again after ' . gmdate('i:s', max(0, $now - $dw['downSince'])) . ' (reached step ' . $dw['step'] . ')', $id);
+                        }
+                        $dw['state'] = 'ok';
+                        $dw['downSince'] = null;
+                        $dw['step'] = 0;
+                        $W['dev'][$id] = $dw;
+                        continue;
                     }
-                    $dw['state'] = 'ok';
-                    $dw['downSince'] = null;
-                    $dw['step'] = 0;
-                    $W['dev'][$id] = $dw;
-                    continue;
-                }
 
-                if (!$dw['downSince']) {
-                    $dw['downSince'] = $now;
-                }
-                $downFor = $now - max($dw['downSince'], $dw['expSince'] + (int) $w['bootGrace']);
-                if ($downFor < (int) $w['failAfter']) {
-                    $dw['state'] = 'down';
-                    $W['dev'][$id] = $dw;
-                    continue;
-                }
-                $steps = array_values(array_intersect(array('api', 'ssh', 'power'), (array) $w['steps']));
-                $guard = 0;
-                while ($guard++ < 3) {
-                    if ($now - $dw['lastAct'] < (int) $w['cooldown']) {
-                        break;
+                    if (!$dw['downSince']) {
+                        $dw['downSince'] = $now;
                     }
-                    if ($dw['step'] >= count($steps)) {
-                        if ($now - $dw['lastAct'] > 1800) {
-                            $dw['step'] = 0; // start the ladder over
-                            $dw['state'] = 'recovering';
-                            continue;
-                        }
-                        if ($dw['state'] !== 'exhausted') {
-                            HubStore::logEvent('warn', 'Recovery: all steps tried for ' . $d['name'] . ' - it still is not responding. Will retry in 30 minutes.', $id);
-                            HubNotify::raise($cfg, $W['notify'], 'watchdog', $id, 'Auto-recovery gave up on ' . $d['name'], 'Every recovery step was tried and ' . $d['name'] . ' still is not responding (' . $why . '). It needs a look. The Hub will try again in 30 minutes.', true, 'bad');
-                        }
-                        $dw['state'] = 'exhausted';
-                        break;
+                    $downFor = $now - max($dw['downSince'], $dw['expSince'] + (int) $w['bootGrace']);
+                    if ($downFor < (int) $w['failAfter']) {
+                        $dw['state'] = 'down';
+                        $W['dev'][$id] = $dw;
+                        continue;
                     }
-                    $step = $steps[$dw['step']];
-                    if ($step === 'api') {
-                        list($tried, $msg) = self::stepApi($cfg, $d, $st, $why);
-                    } elseif ($step === 'ssh') {
-                        list($tried, $msg) = self::stepSsh($cfg, $d);
-                    } else {
-                        list($tried, $msg) = self::stepPower($cfg, $d, $statuses, $now, $dw, $w);
+                    $steps = array_values(array_intersect(array('api', 'ssh', 'power'), (array) $w['steps']));
+                    $guard = 0;
+                    while ($guard++ < 3) {
+                        if ($now - $dw['lastAct'] < (int) $w['cooldown']) {
+                            break;
+                        }
+                        if ($dw['step'] >= count($steps)) {
+                            if ($now - $dw['lastAct'] > 1800) {
+                                $dw['step'] = 0; // start the ladder over
+                                $dw['state'] = 'recovering';
+                                continue;
+                            }
+                            if ($dw['state'] !== 'exhausted') {
+                                HubStore::logEvent('warn', 'Recovery: all steps tried for ' . $d['name'] . ' - it still is not responding. Will retry in 30 minutes.', $id);
+                                HubNotify::raise($cfg, $W['notify'], 'watchdog', $id, 'Auto-recovery gave up on ' . $d['name'], 'Every recovery step was tried and ' . $d['name'] . ' still is not responding (' . $why . '). It needs a look. The Hub will try again in 30 minutes.', true, 'bad');
+                            }
+                            $dw['state'] = 'exhausted';
+                            break;
+                        }
+                        $step = $steps[$dw['step']];
+                        if ($step === 'api') {
+                            list($tried, $msg) = self::stepApi($cfg, $d, $st, $why);
+                        } elseif ($step === 'ssh') {
+                            list($tried, $msg) = self::stepSsh($cfg, $d);
+                        } else {
+                            list($tried, $msg) = self::stepPower($cfg, $d, $statuses, $now, $dw, $w);
+                            if ($tried) {
+                                $dw['cycles'][] = $now;
+                                $dw['cycles'] = array_slice($dw['cycles'], -10);
+                                $dw['expSince'] = $now; // allow boot time again
+                            }
+                        }
+                        $dw['step']++;
+                        $dw['state'] = 'recovering';
+                        $dw['msg'] = ucfirst($step) . ': ' . $msg;
+                        $dw['msgT'] = $now;
+                        HubStore::logEvent($tried ? 'warn' : 'info', 'Recovery ' . $d['name'] . ' [' . $why . '] step ' . $dw['step'] . '/' . count($steps) . ' ' . ($tried ? '' : '(skipped) ') . ucfirst($step) . ': ' . $msg, $id);
                         if ($tried) {
-                            $dw['cycles'][] = $now;
-                            $dw['cycles'] = array_slice($dw['cycles'], -10);
-                            $dw['expSince'] = $now; // allow boot time again
+                            HubNotify::raise($cfg, $W['notify'], 'watchdog', $id, 'Auto-recovery: ' . $d['name'], ucfirst($step) . ' step ' . $dw['step'] . '/' . count($steps) . ' (' . $why . '): ' . $msg, false, 'warn');
+                            $dw['lastAct'] = $now;
+                            break;
                         }
                     }
-                    $dw['step']++;
-                    $dw['state'] = 'recovering';
-                    $dw['msg'] = ucfirst($step) . ': ' . $msg;
-                    $dw['msgT'] = $now;
-                    HubStore::logEvent($tried ? 'warn' : 'info', 'Recovery ' . $d['name'] . ' [' . $why . '] step ' . $dw['step'] . '/' . count($steps) . ' ' . ($tried ? '' : '(skipped) ') . ucfirst($step) . ': ' . $msg, $id);
-                    if ($tried) {
-                        HubNotify::raise($cfg, $W['notify'], 'watchdog', $id, 'Auto-recovery: ' . $d['name'], ucfirst($step) . ' step ' . $dw['step'] . '/' . count($steps) . ' (' . $why . '): ' . $msg, false, 'warn');
-                        $dw['lastAct'] = $now;
-                        break;
+                    $W['dev'][$id] = $dw;
+                }
+                // forget removed devices
+                $ids = array_column($cfg['devices'], 'id');
+                foreach (array_keys($W['dev']) as $k) {
+                    if (!in_array($k, $ids, true)) {
+                        unset($W['dev'][$k]);
                     }
                 }
-                $W['dev'][$id] = $dw;
             }
-            // forget removed devices
-            $ids = array_column($cfg['devices'], 'id');
-            foreach (array_keys($W['dev']) as $k) {
-                if (!in_array($k, $ids, true)) {
-                    unset($W['dev'][$k]);
-                }
-            }
+        } catch (Throwable $e) {
+            self::fault($W, 'auto-recovery', $e);
         }
         // 3) phone notifications (device problems found above + new statuses)
-        HubNotify::process($cfg, $statuses, $W['notify'], $now);
-        HubNotify::flush($cfg, $W['notify'], $now);
+        try {
+            HubNotify::process($cfg, $statuses, $W['notify'], $now);
+        } catch (Throwable $e) {
+            self::fault($W, 'alert checks', $e);
+        }
+        try {
+            HubNotify::flush($cfg, $W['notify'], $now);
+        } catch (Throwable $e) {
+            self::fault($W, 'alert delivery', $e);
+        }
         HubStore::saveWatch($W);
     }
 
@@ -458,6 +485,7 @@ class HubMonitor
             return; // already running
         }
         @file_put_contents(HubStore::runtimeFile('monitor.pid'), (string) getmypid());
+        HubStore::logEvent('info', 'Background monitor started (version ' . trim((string) @file_get_contents(dirname(__DIR__) . '/VERSION')) . ')');
         @file_put_contents(HubStore::runtimeFile('monitor.hb'), (string) time()); // checked in right away, before the first round
         @unlink(HubStore::runtimeFile('monitor.stop'));
         $ver = trim((string) @file_get_contents(dirname(__DIR__) . '/VERSION'));

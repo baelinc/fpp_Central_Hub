@@ -137,7 +137,7 @@ class HubNotify
             'delayMin' => 3,
             'repeatMin' => 0,
             'tempC' => 75,
-            'events' => array('offline' => true, 'online' => true, 'fppd' => true, 'noshow' => true, 'plugsched' => true, 'watchdog' => true, 'temp' => true, 'sensor' => true),
+            'events' => array('offline' => true, 'online' => true, 'fppd' => true, 'noshow' => true, 'plugsched' => true, 'watchdog' => true, 'recovered' => true, 'temp' => true, 'sensor' => true),
             'quiet' => array('enabled' => false, 'start' => '22:00', 'end' => '07:00', 'urgent' => true),
             'muted' => array(),
             'link' => '',

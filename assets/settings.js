@@ -89,7 +89,7 @@
 
   /* ------------------------------------------------------------- notifications */
   const NT = { n: null };
-  const EVENTS = [['offline', 'A device goes offline (or its scheduled power did not come on)'], ['online', 'A device that was down comes back'], ['fppd', 'FPPD stops on a player'], ['noshow', 'A scheduled show is not playing (only playlists with Repeat set to Immediate)'], ['plugsched', 'A smart plug did not turn on / did not turn off when its schedule says it should'], ['watchdog', 'Auto-recovery restarts / power-cycles something, recovers it, or gives up'], ['temp', 'A player runs hot'], ['sensor', 'A counter or sensor needs attention']];
+  const EVENTS = [['offline', 'A device goes offline (or its scheduled power did not come on)'], ['online', 'A device that you were told was down comes back (not sent for short drops)'], ['fppd', 'FPPD stops on a player'], ['noshow', 'A scheduled show is not playing (only playlists with Repeat set to Immediate)'], ['plugsched', 'A smart plug did not turn on / did not turn off when its schedule says it should'], ['watchdog', 'Auto-recovery restarts / power-cycles something, or gives up'], ['recovered', 'Auto-recovery fixed a device (only sent if it had to take a step - brief network drops are never reported)'], ['temp', 'A player runs hot'], ['sensor', 'A counter or sensor needs attention']];
   function renderNotify() {
     const types = S.boot.notifyTypes;
     NT.n = JSON.parse(JSON.stringify(S.cfg.notify));

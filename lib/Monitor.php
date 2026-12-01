@@ -259,7 +259,9 @@ class HubMonitor
 
                     if ($healthy) {
                         if ($dw['downSince']) {
-                            HubNotify::raise($cfg, $W['notify'], 'watchdog', $id, $d['name'] . ' recovered', 'Auto-recovery got it responding again after ' . gmdate('i:s', max(0, $now - $dw['downSince'])) . ' (reached step ' . $dw['step'] . ').', false, 'ok');
+                            if ($dw['step'] > 0) { // only when recovery really had to act - a few seconds of lost network is not news
+                            HubNotify::raise($cfg, $W['notify'], 'recovered', $id, $d['name'] . ' recovered', 'Auto-recovery got it responding again after ' . gmdate('i:s', max(0, $now - $dw['downSince'])) . ' (reached step ' . $dw['step'] . ').', false, 'ok');
+                        }
                             HubStore::logEvent('ok', 'Recovery: ' . $d['name'] . ' is responding again after ' . gmdate('i:s', max(0, $now - $dw['downSince'])) . ' (reached step ' . $dw['step'] . ')', $id);
                         }
                         $dw['state'] = 'ok';

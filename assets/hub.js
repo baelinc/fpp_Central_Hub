@@ -111,7 +111,7 @@
 
   function cardHTML(d) {
     const K = KINDS.find((x) => x.k === d.kind);
-    const sub = esc(typeLabel(d)) + (d.local ? ' <b class="hb-tag">this unit</b>' : '') + (d.kind === 'fpp' ? ' <b class="hb-tag hb-modetag" data-b="mode" hidden></b>' : '') + '<br><span class="hb-mono">' + esc(d.ip) + '</span>' + (d.group ? ' · ' + esc(d.group) : '');
+    const sub = esc(typeLabel(d)) + (d.local ? ' <b class="hb-tag">this unit</b>' : '') + (d.kind === 'fpp' ? ' <b class="hb-tag hb-modetag" data-b="mode" hidden></b>' : '') + ((d.kind === 'fpp' || d.kind === 'controller') && !d.local ? ' <b class="hb-tag hb-rec" data-b="rec"></b>' : '') + '<br><span class="hb-mono">' + esc(d.ip) + '</span>' + (d.group ? ' · ' + esc(d.group) : '');
     let body = '', foot = '';
     if (d.kind === 'fpp') {
       body =
@@ -256,6 +256,17 @@
       else state = 'Online';
     }
     setB(card, 'state', state);
+    const rec = card.querySelector('[data-b="rec"]');
+    if (rec) { // is auto-recovery watching this device?
+      const on = !!(d.watch && d.watch.enabled), ws = S.watch[d.id] && S.watch[d.id].state;
+      let t = 'Recovery off', c = 'off', tip = 'Auto-recovery is OFF for this device. Use the menu (⋯) → Enable auto-recovery, or Edit → Auto-recovery.';
+      if (on && !opt('watchdogEnabled')) { t = 'Recovery paused'; c = 'warn'; tip = 'Auto-recovery is enabled for this device but the master switch (top bar) is Off.'; }
+      else if (on && ws === 'exhausted') { t = 'Recovery failed'; c = 'bad'; tip = 'Every recovery step was tried and it still is not responding.'; }
+      else if (on && (ws === 'recovering' || ws === 'down')) { t = 'Recovering…'; c = 'warn'; tip = 'Not responding - auto-recovery is working on it.'; }
+      else if (on) { t = 'Auto-recovery on'; c = 'on'; tip = 'The Hub will restart or power-cycle this device if it stops responding.'; }
+      if (rec.textContent !== t) rec.textContent = t;
+      rec.className = 'hb-tag hb-rec ' + c; rec.title = tip;
+    }
     const dotEl = card.querySelector('[data-b="dot"]'); dotEl.className = 'hb-dot ' + dot;
     if (B.kiosk) {
       const g = (n) => { const e = card.querySelector('[data-b="' + n + '"]'); return e ? e.textContent.trim() : ''; };

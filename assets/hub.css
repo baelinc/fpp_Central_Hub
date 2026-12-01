@@ -301,3 +301,9 @@ body.hb-page .hub.kmode{padding:10px clamp(8px,1.5vw,24px) 18px}
 .hb-howto ol{margin:8px 0 8px 20px;padding:0;display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--tx)}
 .hb-links{display:flex;flex-wrap:wrap;gap:8px 16px}
 .hb-links a{color:var(--accent);font-weight:600;font-size:13px;text-decoration:underline}
+
+.hub .hb-rec{margin-left:2px;text-transform:none;letter-spacing:0;font-size:10.5px;white-space:nowrap}
+.hub .hb-rec.on{background:color-mix(in srgb,var(--ok) 22%,transparent);color:var(--ok)}
+.hub .hb-rec.off{background:transparent;color:var(--mut);border:1px dashed var(--bd)}
+.hub .hb-rec.warn{background:color-mix(in srgb,var(--warn) 22%,transparent);color:var(--warn)}
+.hub .hb-rec.bad{background:color-mix(in srgb,var(--bad) 22%,transparent);color:var(--bad)}

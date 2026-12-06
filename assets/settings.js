@@ -51,6 +51,10 @@
       '<div class="hb-two"><label>Refresh every (seconds)<input id="o-refresh" type="number" min="2" max="300" value="' + o.refreshSeconds + '"></label><label>Power-cycle off time (seconds)<input id="o-cycle" type="number" min="2" max="120" value="' + o.cycleSeconds + '"></label></div>' +
       '<div class="hb-two"><label>Scan connect timeout (ms)<input id="o-ct" type="number" min="150" max="5000" value="' + o.connectTimeoutMs + '"></label><label>Request timeout (ms)<input id="o-ht" type="number" min="500" max="15000" value="' + o.httpTimeoutMs + '"></label></div>' +
       '<label class="hb-chk"><input type="checkbox" id="o-off"' + (o.showOffline ? ' checked' : '') + '> Show offline devices on the dashboard</label>' +
+      '<h4>Buttons tab</h4>' +
+      '<label class="hb-chk"><input type="checkbox" id="o-sbb"' + (o.showBigButtons !== false ? ' checked' : '') + '> Show <b>Big Buttons</b> (your FPP Big Buttons plugin)</label>' +
+      '<label class="hb-chk"><input type="checkbox" id="o-saa"' + (o.showAnnounce !== false ? ' checked' : '') + '> Show <b>Announcements</b> (the Announcement Assistant plugin)</label>' +
+      '<p class="hb-hint">Each one is separate. The Buttons tab appears when at least one is on and found on a player.</p>' +
       '<label class="hb-chk"><input type="checkbox" id="o-compact"' + (o.compact ? ' checked' : '') + '> Compact cards</label>' +
       '<label class="hb-chk"><input type="checkbox" id="o-auto"' + (o.autoScanOnLoad ? ' checked' : '') + '> Re-scan the network automatically when the dashboard is opened (at most once an hour)</label>' +
       '<p class="hb-hint">Lower scan timeouts are faster; raise them on slow Wi-Fi or if devices are missed.</p></div>' + saveBar('app')));
@@ -216,7 +220,7 @@
     root.querySelectorAll('[data-r]').forEach((t) => (ranges[t.dataset.r] = t.value.split('\n').map((s) => s.trim()).filter(Boolean)));
     const options = {
       theme: $('#o-theme').value, accent: $('#o-accent').value, refreshSeconds: +$('#o-refresh').value, cycleSeconds: +$('#o-cycle').value,
-      connectTimeoutMs: +$('#o-ct').value, httpTimeoutMs: +$('#o-ht').value, showOffline: $('#o-off').checked, compact: $('#o-compact').checked,
+      connectTimeoutMs: +$('#o-ct').value, httpTimeoutMs: +$('#o-ht').value, showOffline: $('#o-off').checked, compact: $('#o-compact').checked, showBigButtons: $('#o-sbb').checked, showAnnounce: $('#o-saa').checked,
       autoScanOnLoad: $('#o-auto').checked, watchdogEnabled: $('#o-wd').checked, sshDefaultUser: $('#o-su').value, sshDefaultPass: $('#o-sp').value, kioskReadOnly: $('#o-kro').checked,
     };
     const sig = parseSig();

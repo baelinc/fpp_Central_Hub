@@ -8,7 +8,7 @@
  */
 class HubStore
 {
-    const VERSION = '1.11.2';
+    const VERSION = '1.12.0';
 
     public static function dir()
     {
@@ -48,6 +48,8 @@ class HubStore
                 'kioskReadOnly' => false,
                 'showOffline' => true,
                 'compact' => false,
+                'showBigButtons' => true,
+                'showAnnounce' => true,
                 'autoScanOnLoad' => false,
                 'cycleSeconds' => 10,
                 'watchdogEnabled' => true,

@@ -336,3 +336,5 @@ body.hb-page .hub.kmode{padding:10px clamp(8px,1.5vw,24px) 18px}
 .hb-rf em.ok{color:var(--ok);font-style:normal}.hb-rf em.bad{color:var(--bad);font-style:normal}
 .hb-rf-log{margin:0;background:rgba(0,0,0,.28);border-radius:10px;padding:10px 12px;font:12px/1.5 ui-monospace,Menlo,monospace;max-height:340px;overflow:auto;white-space:pre-wrap;word-break:break-word}
 @media(max-width:600px){.hb-rf-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.hb-rf-tile b{font-size:15px}}
+
+.hub .hb-btab{display:flex;flex-direction:column;gap:18px;padding:4px 0}.hub .hb-bsec{background:var(--panel);border:1px solid var(--line,rgba(255,255,255,.08));border-radius:18px;padding:16px}.hub .hb-bsec h3{margin:0 0 6px;font-size:18px}.hub .hb-bsec h4{margin:14px 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--mut)}.hub .hb-bsec .hb-row{margin-top:12px}

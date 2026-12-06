@@ -436,7 +436,7 @@ try {
                         $o[$k] = max($lim[0], min($lim[1], (int) $opts[$k]));
                     }
                 }
-                foreach (array('kioskReadOnly', 'showOffline', 'compact', 'autoScanOnLoad', 'watchdogEnabled') as $k) {
+                foreach (array('kioskReadOnly', 'showOffline', 'compact', 'autoScanOnLoad', 'watchdogEnabled', 'showBigButtons', 'showAnnounce') as $k) {
                     if (isset($opts[$k])) {
                         $o[$k] = (bool) $opts[$k];
                     }

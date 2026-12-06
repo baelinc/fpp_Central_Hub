@@ -18,8 +18,10 @@
   const modeOf = (d) => { const st = S.status[d.id]; return (st && st.detail && st.detail.mode) || (d.extra && d.extra.mode) || ''; };
   const tabKind = (d) => d.kind;
   const RFTAB = { k: 'rf', title: 'Remote Falcon', short: 'Remote Falcon', ico: 'zap' };
+  const BTAB = { k: 'btn', title: 'Buttons', short: 'Buttons', ico: 'layers' };
   const typeLabel = (d) => ((S.types[d.kind] || {})[d.type] || {}).label || d.type;
   const opt = (k) => S.cfg.options[k];
+  const btnOn = () => opt('showBigButtons') !== false || opt('showAnnounce') !== false;
 
   /* ------------------------------------------------------------------ shell */
   function shell() {
@@ -87,11 +89,13 @@
     let h = '';
     if (B.kiosk && !B.kind) {
       KINDS.forEach((K) => { if (count(K.k)) h += '<button class="hb-tab' + (S.tab === K.k ? ' on' : '') + '" data-tab="' + K.k + '">' + icon(K.ico, 18) + '<span>' + K.short + '</span><em>' + count(K.k) + '</em></button>'; });
+      if (btnOn()) h += '<button class="hb-tab' + (S.tab === 'btn' ? ' on' : '') + '" data-tab="btn">' + icon(BTAB.ico, 18) + '<span>' + BTAB.short + '</span></button>';
       h += '<button class="hb-tab' + (S.tab === 'rf' ? ' on' : '') + '" data-tab="rf">' + icon(RFTAB.ico, 18) + '<span>' + RFTAB.short + '</span></button>';
       if (!S.ro && (S.cfg.scenes || []).length) h += '<button class="hb-tab' + (S.tab === 'scenes' ? ' on' : '') + '" data-tab="scenes">' + icon('layers', 18) + '<span>Scenes</span><em>' + S.cfg.scenes.length + '</em></button>';
     } else if (!B.kind) {
       h += '<button class="hb-tab' + (S.tab === 'all' ? ' on' : '') + '" data-tab="all">All <em>' + count('all') + '</em></button>';
       KINDS.forEach((K) => { h += '<button class="hb-tab' + (S.tab === K.k ? ' on' : '') + '" data-tab="' + K.k + '">' + icon(K.ico, 15) + K.title + ' <em>' + count(K.k) + '</em></button>'; });
+      if (btnOn()) h += '<button class="hb-tab' + (S.tab === 'btn' ? ' on' : '') + '" data-tab="btn">' + icon(BTAB.ico, 15) + BTAB.title + '</button>';
       h += '<button class="hb-tab' + (S.tab === 'rf' ? ' on' : '') + '" data-tab="rf">' + icon(RFTAB.ico, 15) + RFTAB.title + '</button>';
     }
     const groups = [...new Set(devs.map((d) => d.group).filter(Boolean))].sort();
@@ -162,19 +166,78 @@
       '</header><div class="hb-c-body">' + body + '</div><footer class="hb-c-foot">' + foot + '</footer></article>';
   }
 
+
+  /* the Buttons tab: every Big Button and announcement from every player, big enough to press */
+  async function renderButtons(wrap) {
+    wrap.innerHTML = '<div class="hb-btab" id="hb-btab"><p class="hb-hint">Looking for your buttons…</p></div>';
+    const box = document.getElementById('hb-btab');
+    const players = S.cfg.devices.filter((d) => d.kind === 'fpp' && !d.hidden);
+    await Promise.all(players.map(async (d) => { try { applyExtras(d, await H.api('act', { id: d.id, cmd: 'extras', args: {} })); } catch (e) { /* keep what we knew */ } }));
+    if (S.tab !== 'btn' || !document.body.contains(box)) return;
+    const sel = {};
+    const wantBB = opt('showBigButtons') !== false, wantAA = opt('showAnnounce') !== false;
+    const bbOf = (d) => (wantBB && S.ext[d.id] && S.ext[d.id].bb) || null, aaOf = (d) => (wantAA && S.ext[d.id] && S.ext[d.id].aa) || null;
+    const found = players.filter((d) => bbOf(d) || aaOf(d));
+    if (!found.length) {
+      box.innerHTML = '<div class="hb-empty">' + icon('layers', 30) + '<h3>No buttons found</h3><p>None of your players has Big Buttons or Announcement Assistant set up (or they could not be reached). Set them up in FPP and they will appear here.</p></div>';
+      return;
+    }
+    const draw = () => {
+      box.innerHTML = found.map((d) => {
+        const x = { bb: bbOf(d), aa: aaOf(d) }, tabs = x.bb || [], ti = Math.min(sel[d.id] || 0, Math.max(0, tabs.length - 1));
+        let h = '<section class="hb-bsec" data-p="' + esc(d.id) + '"><h3>' + esc(d.name) + '</h3>';
+        if (tabs.length) {
+          h += '<h4>Big Buttons</h4>' + (tabs.length > 1 ? '<div class="hb-seg">' + tabs.map((t, i) => '<button type="button" class="' + (i === ti ? 'on' : '') + '" data-bt="' + i + '">' + esc(t.title) + '</button>').join('') + '</div>' : '') +
+            '<div class="hb-bbgrid">' + tabs[ti].buttons.map((b) => '<button type="button" class="hb-bbbtn" data-bi="' + b.index + '"' + (b.color ? ' style="--bbc:' + esc(b.color) + '"' : '') + (b.adjustable || S.ro ? ' disabled' : '') + (b.adjustable ? ' title="Adjustable buttons can only be used on the FPP Big Buttons page"' : '') + '>' + esc(b.title) + '</button>').join('') + '</div>';
+        }
+        if (x.aa) {
+          h += '<h4>Announcements</h4><div class="hb-bbgrid">' + x.aa.map((a) => '<button type="button" class="hb-bbbtn" data-aa="' + a.slot + '"' + (S.ro ? ' disabled' : '') + '>' + icon('volume', 18) + ' ' + esc(a.label) + '</button>').join('') + '</div>' +
+            (S.ro ? '' : '<div class="hb-row"><button type="button" class="hb-btn danger" data-aastop="1">' + icon('x', 16) + '<span>Stop announcement</span></button></div>');
+        }
+        return h + '</section>';
+      }).join('') + (S.ro ? '<p class="hb-hint">Buttons are view-only here.</p>' : '');
+    };
+    draw();
+    box.addEventListener('click', async (e) => {
+      const sec = e.target.closest('.hb-bsec'); if (!sec) return;
+      const d = S.cfg.devices.find((x) => x.id === sec.dataset.p); if (!d) return;
+      const seg = e.target.closest('[data-bt]');
+      if (seg) { sel[d.id] = +seg.dataset.bt; draw(); return; }
+      const el = e.target.closest('[data-bi],[data-aa],[data-aastop]'); if (!el || el.disabled || S.ro) return;
+      el.classList.add('busy');
+      try {
+        let r;
+        if (el.dataset.bi !== undefined) {
+          const tabs = bbOf(d) || [], ti = Math.min(sel[d.id] || 0, tabs.length - 1);
+          r = await H.api('act', { id: d.id, cmd: 'bb_press', args: { tab: tabs[ti].index, index: +el.dataset.bi } });
+          if (r.data && r.data.url) window.open(r.data.url, '_blank', 'noopener');
+        } else if (el.dataset.aa !== undefined) r = await H.api('act', { id: d.id, cmd: 'aa_play', args: { slot: +el.dataset.aa } });
+        else r = await H.api('act', { id: d.id, cmd: 'aa_stop', args: {} });
+        H.toast(r.msg || 'Done', 'ok');
+      } catch (err) { H.toast(err.message, 'err'); } finally { el.classList.remove('busy'); }
+    });
+  }
+
   function renderAll() {
     if (S.tab !== 'rf' && H.rf) H.rf.unmount();
     if (B.kiosk && !B.kind) {
       const have = KINDS.filter((K) => S.cfg.devices.some((d) => tabKind(d) === K.k && !d.hidden)).map((K) => K.k);
+      if (btnOn()) have.push('btn');
       have.push('rf');
       if (!S.ro && (S.cfg.scenes || []).length) have.push('scenes');
       if (have.indexOf(S.tab) < 0) S.tab = have[0] || 'all';
     }
+    if (S.tab === 'btn' && !btnOn()) S.tab = 'all';
     renderTabs();
     renderScenes();
     const wrap = document.getElementById('hb-sections');
     let html = '';
     let any = false;
+    if (S.tab === 'btn' && !B.kind) {
+      renderButtons(wrap);
+      renderActions();
+      return;
+    }
     if (S.tab === 'rf' && !B.kind && H.rf) {
       wrap.innerHTML = '<div id="hb-rf" class="hb-rf"></div>';
       H.rf.mount(document.getElementById('hb-rf'));
@@ -301,8 +364,8 @@
       card.classList.toggle('remote', noPlay);
       const ex = S.ext[d.id] || {};
       const bbb = card.querySelector('[data-act="bb"]'), aab = card.querySelector('[data-act="aa"]');
-      if (bbb) bbb.hidden = !(online && ex.bb);
-      if (aab) aab.hidden = !(online && ex.aa);
+      if (bbb) bbb.hidden = true; // the Buttons tab holds these now
+      if (aab) aab.hidden = true;
       const mt = card.querySelector('[data-b="mode"]');
       if (mt) { mt.hidden = !(online && det.mode); mt.textContent = det.mode ? det.mode.toUpperCase() : ''; mt.classList.toggle('remote', noPlay); }
       setB(card, 'npT', !online ? '—' : det.fppd === false ? 'FPPD is not running' : playing ? (det.playlist || det.sequence || 'Playing') : noPlay ? (det.mode === 'remote' ? 'Waiting for the master' : 'Bridge mode') : 'Idle');

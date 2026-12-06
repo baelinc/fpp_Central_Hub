@@ -22,6 +22,7 @@ function hub_render($which, array $o = array())
         'settingsUrl' => ($standalone ? '' : '') . 'plugin.php?' . ($standalone ? '' : '_menu=status&') . 'plugin=fpp_Central_Hub&page=settings.php' . $sfx,
         'kioskUrl' => 'plugin.php?plugin=fpp_Central_Hub&page=kiosk.php&nopage=1',
         'kind' => $kind,
+        'tab' => isset($_GET['tab']) && in_array($_GET['tab'], array('all', 'fpp', 'controller', 'sensor', 'plug', 'btn', 'rf', 'scenes'), true) ? $_GET['tab'] : '',
         'cols' => isset($_GET['cols']) ? max(1, min(8, (int) $_GET['cols'])) : 0,
         'readonly' => !empty($_GET['readonly']),
         'version' => HubStore::VERSION,

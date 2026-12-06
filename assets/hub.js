@@ -11,7 +11,7 @@
   ];
   const NOPLAY = ['remote', 'bridge']; // modes with no playlists / scheduler of their own
   const FPP_PAGES = [['Status', 'index.php', 'pulse'], ['Playlists', 'playlists.php', 'list'], ['Schedule', 'scheduler.php', 'sun'], ['File manager', 'filemanager.php', 'download'], ['Channel outputs', 'channeloutputs.php', 'zap'], ['Test patterns', 'testing.php', 'zap'], ['Settings', 'settings.php', 'gear']];
-  const S = { ext: {}, cfg: null, types: {}, status: {}, recv: {}, tab: B.kind || 'all', group: '', q: '', sel: new Set(), selMode: false, playlists: {}, drag: new Set(), polling: false, ro: false, timer: null, sigCfg: '', acted: {}, watch: {}, monitor: null };
+  const S = { ext: {}, cfg: null, types: {}, status: {}, recv: {}, tab: B.kind || B.tab || (B.kiosk ? '' : 'all'), group: '', q: '', sel: new Set(), selMode: false, playlists: {}, drag: new Set(), polling: false, ro: false, timer: null, sigCfg: '', acted: {}, watch: {}, monitor: null };
 
   const dev = (id) => S.cfg.devices.find((d) => d.id === id);
   /* Falcon Players running in remote mode are show *controllers* (they follow a master): list them under Controllers, not Players */

@@ -902,6 +902,17 @@ class HubDrivers
     }
 
     /** The Big Buttons plugin keeps its tabs/buttons in FPP's config file plugin.fpp-BigButtons.json. Returns the raw tab list or null. */
+    /** On the unit that runs the Hub, read the Big Buttons settings straight from FPP's config folder when the web request did not work. */
+    private static function bbLocal(array $d, $res)
+    {
+        if (empty($d['local']) || ($res && (int) $res['code'] === 200 && trim((string) $res['body']) !== '')) {
+            return $res;
+        }
+        $f = HubStore::dir() . '/plugin.fpp-BigButtons.json';
+        $t = is_readable($f) ? @file_get_contents($f) : false;
+        return $t !== false && trim($t) !== '' ? array('code' => 200, 'body' => $t) : $res;
+    }
+
     private static function bbRaw($res)
     {
         if (!$res || (int) $res['code'] !== 200) {
@@ -985,6 +996,7 @@ class HubDrivers
                 'aa' => array('url' => $b . '/plugin.php?plugin=fpp-AnnouncementAssistant&nopage=1&page=www/slots.php', 'max' => 16384) + $o,
                 'pl' => array('url' => $b . '/api/plugin', 'max' => 16384) + $o,
             ), 3);
+            $rs['bb'] = self::bbLocal($d, $rs['bb']);
             $one = function ($r) {
                 return $r ? array('http' => (int) $r['code'], 'bytes' => strlen((string) $r['body']), 'start' => substr(preg_replace('/\s+/', ' ', strip_tags((string) $r['body'])), 0, 120)) : array('http' => 0, 'bytes' => 0, 'start' => 'no answer');
             };
@@ -1007,13 +1019,14 @@ class HubDrivers
                 }
                 return $found ? 'ok' : 'missing';
             };
+            $rs['bb'] = self::bbLocal($d, $rs['bb']);
             $bb = self::bbTabs($rs['bb']);
             $aa = self::aaSlots($rs['aa']);
             return array(true, '', array('bb' => $bb, 'aa' => $aa, 'bbState' => $st($rs['bb'], $bb !== null), 'aaState' => $st($rs['aa'], $aa !== null)));
         }
         if ($cmd === 'bb_press') {
             // only buttons that exist in the plugin's own config can be pressed; the Hub never sends a command the browser made up
-            $r = self::fppGet($cfg, $d, '/api/configfile/plugin.fpp-BigButtons.json');
+            $r = self::bbLocal($d, self::fppGet($cfg, $d, '/api/configfile/plugin.fpp-BigButtons.json'));
             $raw = self::bbRaw($r);
             $ti = isset($args['tab']) ? (int) $args['tab'] : -1;
             $bi = isset($args['index']) ? (int) $args['index'] : -1;

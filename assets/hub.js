@@ -444,17 +444,28 @@
       if (!opt('showOffline')) renderAll();
     } catch (e) { S.connErr = true; summary(); } finally { S.polling = false; }
   }
+  /* remember what each player has, so a slow or failed check never makes the Buttons / Announce buttons vanish */
+  const extKey = (id) => 'hub.ext.' + id;
+  function loadExt(id) { try { const v = JSON.parse(localStorage.getItem(extKey(id)) || 'null'); return v && typeof v === 'object' ? { t: 0, bb: v.bb || null, aa: v.aa || null } : null; } catch (e) { return null; } }
+  function applyExtras(d, r) {
+    const prev = S.ext[d.id] || loadExt(d.id) || {}, x = (r && r.data) || {};
+    const bbErr = x.bbState === 'error' || !r, aaErr = x.aaState === 'error' || !r;
+    const next = { t: bbErr || aaErr ? Date.now() - 540000 : Date.now(), bb: bbErr ? (prev.bb || null) : (x.bb || null), aa: aaErr ? (prev.aa || null) : (x.aa || null) }; // an error retries in about a minute
+    S.ext[d.id] = next;
+    try { localStorage.setItem(extKey(d.id), JSON.stringify({ bb: next.bb, aa: next.aa })); } catch (e) { /* private mode */ }
+    return next;
+  }
   /* other FPP plugins the cards can drive: Big Buttons and Announcement Assistant (re-checked every 10 minutes) */
   async function probeExtras(force) {
     if (S.ro) return;
     const now = Date.now();
+    S.cfg.devices.forEach((d) => { if (d.kind === 'fpp' && !S.ext[d.id]) { const c = loadExt(d.id); if (c) { S.ext[d.id] = c; const cc = document.querySelector('.hb-card[data-id="' + d.id + '"]'); if (cc) patchCard(cc); } } });
     const list = S.cfg.devices.filter((d) => d.kind === 'fpp' && S.status[d.id] && S.status[d.id].online && (force || !S.ext[d.id] || now - S.ext[d.id].t > 600000) && !(S.ext[d.id] && S.ext[d.id].busy));
     await Promise.all(list.map(async (d) => {
       S.ext[d.id] = Object.assign({ t: now }, S.ext[d.id] || {}, { busy: true });
       try {
-        const r = await H.api('act', { id: d.id, cmd: 'extras', args: {} });
-        S.ext[d.id] = { t: Date.now(), bb: (r.data && r.data.bb) || null, aa: (r.data && r.data.aa) || null };
-      } catch (e) { S.ext[d.id] = { t: Date.now() - 540000 }; /* retry in ~1 minute */ }
+        applyExtras(d, await H.api('act', { id: d.id, cmd: 'extras', args: {} }));
+      } catch (e) { applyExtras(d, null); }
       const c = document.querySelector('.hb-card[data-id="' + d.id + '"]'); if (c) patchCard(c);
     }));
   }
@@ -609,7 +620,7 @@
   });
 
   async function bbDialog(d) {
-    try { const r = await H.api('act', { id: d.id, cmd: 'extras', args: {} }); S.ext[d.id] = { t: Date.now(), bb: (r.data && r.data.bb) || null, aa: (r.data && r.data.aa) || null }; } catch (e) { /* use cached */ }
+    try { applyExtras(d, await H.api('act', { id: d.id, cmd: 'extras', args: {} })); } catch (e) { /* use cached */ }
     const tabs = (S.ext[d.id] && S.ext[d.id].bb) || [];
     if (!tabs.length) return H.toast('No Big Buttons are set up on ' + d.name, 'err');
     const html = '<div class="hb-form">' + (tabs.length > 1 ? '<div class="hb-seg" id="bb-tabs">' + tabs.map((t, i) => '<button type="button" class="' + (i === 0 ? 'on' : '') + '" data-t="' + i + '">' + esc(t.title) + '</button>').join('') + '</div>' : '') + '<div class="hb-bbgrid" id="bb-grid"></div></div>';
@@ -636,7 +647,7 @@
   }
 
   async function aaDialog(d) {
-    try { const r = await H.api('act', { id: d.id, cmd: 'extras', args: {} }); S.ext[d.id] = { t: Date.now(), bb: (r.data && r.data.bb) || null, aa: (r.data && r.data.aa) || null }; } catch (e) { /* use cached */ }
+    try { applyExtras(d, await H.api('act', { id: d.id, cmd: 'extras', args: {} })); } catch (e) { /* use cached */ }
     const slots = (S.ext[d.id] && S.ext[d.id].aa) || [];
     if (!slots.length) return H.toast('Announcement Assistant has no announcements set up on ' + d.name, 'err');
     const html = '<div class="hb-form"><p class="hb-hint">Plays the message over the show audio on <b>' + esc(d.name) + '</b>; the show music is lowered automatically while it plays.</p><div class="hb-bbgrid">' +

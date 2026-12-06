@@ -969,12 +969,22 @@ class HubDrivers
     {
         if ($cmd === 'extras') {
             $o = self::opts($cfg);
+            $o['connect_ms'] = max($o['connect_ms'], 1500); // this check runs rarely: be patient, a slow answer must not look like "plugin not installed"
+            $o['timeout_ms'] = max($o['timeout_ms'], 6000);
             $b = self::base($d);
             $rs = HubNet::multi(array(
                 'bb' => array('url' => $b . '/api/configfile/plugin.fpp-BigButtons.json', 'max' => 262144) + $o,
                 'aa' => array('url' => $b . '/plugin.php?plugin=fpp-AnnouncementAssistant&nopage=1&page=www/slots.php', 'max' => 16384) + $o,
             ), 2);
-            return array(true, '', array('bb' => self::bbTabs($rs['bb']), 'aa' => self::aaSlots($rs['aa'])));
+            $st = function ($r, $found) { // ok = found, missing = the player answered "no", error = no usable answer (timeout, 5xx) - keep what we knew
+                if (!$r || (int) $r['code'] === 0 || (int) $r['code'] >= 500) {
+                    return 'error';
+                }
+                return $found ? 'ok' : 'missing';
+            };
+            $bb = self::bbTabs($rs['bb']);
+            $aa = self::aaSlots($rs['aa']);
+            return array(true, '', array('bb' => $bb, 'aa' => $aa, 'bbState' => $st($rs['bb'], $bb !== null), 'aaState' => $st($rs['aa'], $aa !== null)));
         }
         if ($cmd === 'bb_press') {
             // only buttons that exist in the plugin's own config can be pressed; the Hub never sends a command the browser made up

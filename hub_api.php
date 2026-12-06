@@ -117,7 +117,7 @@ $cfg = HubStore::load();
 $kioskReq = isset($_SERVER['HTTP_X_HUB_MODE']) && $_SERVER['HTTP_X_HUB_MODE'] === 'kiosk';
 if ($kioskReq) {
     // Kiosk / remote sessions may only view, and (unless view-only) run device controls and scenes - never change configuration.
-    $viewActions = array('bootstrap', 'status', 'events', 'update_check', 'rf_overview', 'rf_details');
+    $viewActions = array('bootstrap', 'status', 'events', 'update_check', 'rf_overview', 'rf_details', 'extras_diag');
     $ctlActions = array('act');
     $ro = !empty($cfg['options']['kioskReadOnly']);
     if (!in_array($action, $viewActions, true) && !(in_array($action, $ctlActions, true) && !$ro)) {
@@ -585,6 +585,16 @@ try {
             $cfg = HubStore::load();
             HubMonitor::ensureRunning($cfg);
             hub_out(array('ok' => true, 'config' => hub_pub($cfg), 'monitor' => HubMonitor::running()));
+
+        case 'extras_diag': // what each player answers when the Hub looks for Big Buttons / Announcement Assistant
+            $rows = array();
+            foreach ($cfg['devices'] as $d) {
+                if ($d['kind'] === 'fpp' && empty($d['hidden'])) {
+                    list($ok, $m, $dd) = HubDrivers::act($cfg, $d, 'extras_diag', array());
+                    $rows[] = array('name' => $d['name'], 'ip' => $d['ip'], 'result' => $dd ? $dd : $m);
+                }
+            }
+            hub_out(array('ok' => true, 'players' => $rows));
 
         case 'rf_overview': // every online player: does it run the Remote Falcon plugin, and what is it doing
             $ids = isset($in['ids']) && is_array($in['ids']) ? $in['ids'] : (isset($_GET['id']) ? array((string) $_GET['id']) : array());

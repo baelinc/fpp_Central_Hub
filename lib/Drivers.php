@@ -914,8 +914,16 @@ class HubDrivers
         if (!is_array($j)) {
             return null;
         }
+        if (isset($j['tabs']) && is_array($j['tabs'])) {
+            $j = $j['tabs']; // some versions wrap the list as {"tabs":[...]}
+        } elseif (isset($j['buttons']) && is_array($j['buttons'])) {
+            $j = array($j); // a single tab on its own
+        }
         $tabs = array();
         foreach ($j as $k => $tab) {
+            if (is_string($tab)) {
+                $tab = json_decode($tab, true);
+            }
             if (is_array($tab) && isset($tab['buttons']) && is_array($tab['buttons'])) {
                 $tabs[] = $tab;
             }
@@ -967,6 +975,23 @@ class HubDrivers
 
     private static function actFpp(array $cfg, array $d, $cmd, array $args)
     {
+        if ($cmd === 'extras_diag') {
+            $o = self::opts($cfg);
+            $o['connect_ms'] = max($o['connect_ms'], 1500);
+            $o['timeout_ms'] = max($o['timeout_ms'], 6000);
+            $b = self::base($d);
+            $rs = HubNet::multi(array(
+                'bb' => array('url' => $b . '/api/configfile/plugin.fpp-BigButtons.json', 'max' => 262144) + $o,
+                'aa' => array('url' => $b . '/plugin.php?plugin=fpp-AnnouncementAssistant&nopage=1&page=www/slots.php', 'max' => 16384) + $o,
+                'pl' => array('url' => $b . '/api/plugin', 'max' => 16384) + $o,
+            ), 3);
+            $one = function ($r) {
+                return $r ? array('http' => (int) $r['code'], 'bytes' => strlen((string) $r['body']), 'start' => substr(preg_replace('/\s+/', ' ', strip_tags((string) $r['body'])), 0, 120)) : array('http' => 0, 'bytes' => 0, 'start' => 'no answer');
+            };
+            return array(true, '', array('bigButtons' => $one($rs['bb']) + array('found' => self::bbTabs($rs['bb']) !== null),
+                'announce' => $one($rs['aa']) + array('found' => self::aaSlots($rs['aa']) !== null),
+                'plugins' => $one($rs['pl'])));
+        }
         if ($cmd === 'extras') {
             $o = self::opts($cfg);
             $o['connect_ms'] = max($o['connect_ms'], 1500); // this check runs rarely: be patient, a slow answer must not look like "plugin not installed"

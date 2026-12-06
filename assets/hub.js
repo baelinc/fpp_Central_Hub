@@ -16,7 +16,7 @@
   const dev = (id) => S.cfg.devices.find((d) => d.id === id);
   /* Falcon Players running in remote mode are show *controllers* (they follow a master): list them under Controllers, not Players */
   const modeOf = (d) => { const st = S.status[d.id]; return (st && st.detail && st.detail.mode) || (d.extra && d.extra.mode) || ''; };
-  const tabKind = (d) => (d.kind === 'fpp' && !d.local && modeOf(d) === 'remote' ? 'controller' : d.kind);
+  const tabKind = (d) => d.kind;
   const RFTAB = { k: 'rf', title: 'Remote Falcon', short: 'Remote Falcon', ico: 'zap' };
   const typeLabel = (d) => ((S.types[d.kind] || {})[d.type] || {}).label || d.type;
   const opt = (k) => S.cfg.options[k];

@@ -45,6 +45,9 @@ function hub_render($which, array $o = array())
     if ($which === 'settings') {
         echo '<script src="' . hub_asset('qrcode.js') . '"></script>';
     }
+    if ($which !== 'settings') {
+        echo '<script src="' . hub_asset('rf.js') . '"></script>';
+    }
     echo '<script src="' . hub_asset($which === 'settings' ? 'settings.js' : 'hub.js') . '"></script>';
     if ($standalone) {
         echo '</body></html>';

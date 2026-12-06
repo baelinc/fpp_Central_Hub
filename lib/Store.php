@@ -8,7 +8,7 @@
  */
 class HubStore
 {
-    const VERSION = '1.10.6';
+    const VERSION = '1.11.0';
 
     public static function dir()
     {

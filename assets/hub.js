@@ -14,6 +14,10 @@
   const S = { ext: {}, cfg: null, types: {}, status: {}, recv: {}, tab: B.kind || 'all', group: '', q: '', sel: new Set(), selMode: false, playlists: {}, drag: new Set(), polling: false, ro: false, timer: null, sigCfg: '', acted: {}, watch: {}, monitor: null };
 
   const dev = (id) => S.cfg.devices.find((d) => d.id === id);
+  /* Falcon Players running in remote mode are show *controllers* (they follow a master): list them under Controllers, not Players */
+  const modeOf = (d) => { const st = S.status[d.id]; return (st && st.detail && st.detail.mode) || (d.extra && d.extra.mode) || ''; };
+  const tabKind = (d) => (d.kind === 'fpp' && !d.local && modeOf(d) === 'remote' ? 'controller' : d.kind);
+  const RFTAB = { k: 'rf', title: 'Remote Falcon', short: 'Remote Falcon', ico: 'zap' };
   const typeLabel = (d) => ((S.types[d.kind] || {})[d.type] || {}).label || d.type;
   const opt = (k) => S.cfg.options[k];
 
@@ -65,8 +69,8 @@
   /* ---------------------------------------------------------------- filters */
   function visible(d) {
     if (d.hidden) return false;
-    if (B.kind && d.kind !== B.kind) return false;
-    if (S.tab !== 'all' && d.kind !== S.tab) return false;
+    if (B.kind && d.kind !== B.kind && tabKind(d) !== B.kind) return false;
+    if (S.tab !== 'all' && tabKind(d) !== S.tab) return false;
     if (S.group && (d.group || '') !== S.group) return false;
     const st = S.status[d.id];
     if (!opt('showOffline') && st && !st.online) return false;
@@ -79,14 +83,16 @@
 
   function renderTabs() {
     const devs = S.cfg.devices.filter((d) => !d.hidden);
-    const count = (k) => devs.filter((d) => k === 'all' || d.kind === k).length;
+    const count = (k) => devs.filter((d) => k === 'all' || tabKind(d) === k).length;
     let h = '';
     if (B.kiosk && !B.kind) {
       KINDS.forEach((K) => { if (count(K.k)) h += '<button class="hb-tab' + (S.tab === K.k ? ' on' : '') + '" data-tab="' + K.k + '">' + icon(K.ico, 18) + '<span>' + K.short + '</span><em>' + count(K.k) + '</em></button>'; });
+      h += '<button class="hb-tab' + (S.tab === 'rf' ? ' on' : '') + '" data-tab="rf">' + icon(RFTAB.ico, 18) + '<span>' + RFTAB.short + '</span></button>';
       if (!S.ro && (S.cfg.scenes || []).length) h += '<button class="hb-tab' + (S.tab === 'scenes' ? ' on' : '') + '" data-tab="scenes">' + icon('layers', 18) + '<span>Scenes</span><em>' + S.cfg.scenes.length + '</em></button>';
     } else if (!B.kind) {
       h += '<button class="hb-tab' + (S.tab === 'all' ? ' on' : '') + '" data-tab="all">All <em>' + count('all') + '</em></button>';
       KINDS.forEach((K) => { h += '<button class="hb-tab' + (S.tab === K.k ? ' on' : '') + '" data-tab="' + K.k + '">' + icon(K.ico, 15) + K.title + ' <em>' + count(K.k) + '</em></button>'; });
+      h += '<button class="hb-tab' + (S.tab === 'rf' ? ' on' : '') + '" data-tab="rf">' + icon(RFTAB.ico, 15) + RFTAB.title + '</button>';
     }
     const groups = [...new Set(devs.map((d) => d.group).filter(Boolean))].sort();
     if (groups.length && !B.kiosk) {
@@ -157,8 +163,10 @@
   }
 
   function renderAll() {
+    if (S.tab !== 'rf' && H.rf) H.rf.unmount();
     if (B.kiosk && !B.kind) {
-      const have = KINDS.filter((K) => S.cfg.devices.some((d) => d.kind === K.k && !d.hidden)).map((K) => K.k);
+      const have = KINDS.filter((K) => S.cfg.devices.some((d) => tabKind(d) === K.k && !d.hidden)).map((K) => K.k);
+      have.push('rf');
       if (!S.ro && (S.cfg.scenes || []).length) have.push('scenes');
       if (have.indexOf(S.tab) < 0) S.tab = have[0] || 'all';
     }
@@ -167,13 +175,19 @@
     const wrap = document.getElementById('hb-sections');
     let html = '';
     let any = false;
+    if (S.tab === 'rf' && !B.kind && H.rf) {
+      wrap.innerHTML = '<div id="hb-rf" class="hb-rf"></div>';
+      H.rf.mount(document.getElementById('hb-rf'));
+      renderActions();
+      return;
+    }
     if (B.kiosk && S.tab === 'scenes') {
       wrap.innerHTML = '<div class="hb-kscenes">' + (S.cfg.scenes || []).map((s) => '<button class="hb-scene" data-scene="' + esc(s.id) + '">' + icon('layers', 22) + '<span>' + (s.icon ? esc(s.icon) + ' ' : '') + esc(s.name) + '</span><em>' + s.steps.length + ' steps</em></button>').join('') + '</div>';
       renderActions();
       return;
     }
     KINDS.forEach((K) => {
-      const list = S.cfg.devices.filter((d) => d.kind === K.k && visible(d));
+      const list = S.cfg.devices.filter((d) => tabKind(d) === K.k && visible(d));
       if (!list.length) return;
       any = true;
       const actions = S.ro ? '' : (K.k === 'plug'

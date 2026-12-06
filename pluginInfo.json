@@ -11,7 +11,7 @@
         "summary": "A dashboard that runs on your player and talks only to devices on your own network (other FPP players, lighting controllers, smart plugs, counters). Internet contact is limited to an optional update check against this plugin's GitHub page and, only if you turn on phone notifications, the alert service you choose. Nothing is sent to the author or any third party.",
         "sends": [
             {
-                "what": "status requests and the commands you press (start/stop playlist, volume, test pattern, lights off, plug on/off, Big Buttons / Announcement Assistant triggers)",
+                "what": "status requests and the commands you press (start/stop playlist, volume, test pattern, lights off, plug on/off, Big Buttons / Announcement Assistant triggers, and Remote Falcon plugin settings or commands such as restart listener, viewer control, sync playlist)",
                 "to": "the FPP players, controllers, smart plugs and counters you add or discover on your LAN",
                 "when": "status is polled while a Hub page is open and by the optional background watchdog; commands only when you press a button, run a scene, or the watchdog acts",
                 "why": "to show device status and control them"

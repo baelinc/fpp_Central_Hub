@@ -47,6 +47,11 @@ STATE = {'playing': False, 'vol': 70}
 import base64, time as _t
 LIDAR = {'cars': 37}
 TEST = {'mode': 'RGBChase', 'subMode': 'RGBChase-RGB', 'cycleMS': 1000, 'colorPattern': 'FF000000FF000000FF', 'enabled': 0, 'channelSet': '1-520', 'channelSetType': 'channelRange'}
+RF = {'remoteToken': 'tok_abcdef123456', 'remotePlaylist': 'Main Show', 'interruptSchedule': 'false', 'requestFetchTime': '3', 'additionalWaitTime': '0',
+      'fppStatusCheckTime': '1', 'pluginsApiPath': 'https://remotefalcon.com/remote-falcon-plugins-api', 'verboseLogging': 'false', 'autoSyncMetadata': 'false',
+      'autoSyncPlaylist': 'false', 'remoteFalconListenerEnabled': 'true', 'pluginVersion': '2026.11.1'}
+RFPAGES = ['Default', 'Halloween', 'Christmas Night']
+
 def board_csv(since):
     now = int(_t.time()); rows = ['Time,Devices detected,Adjusted']
     for i in range(12, 0, -1):
@@ -71,6 +76,11 @@ def make(ip):
                 if c.get('cmd') == 'adjust': LIDAR['cars'] = max(0, LIDAR['cars'] + c.get('delta', 1))
                 if c.get('cmd') == 'reset_today': LIDAR['cars'] = 0
                 return self.send('{"ok":true,"id":"abc"}')
+            if self.path.startswith('/api/plugin/remote-falcon/settings/'):
+                RF[self.path.rsplit('/', 1)[1]] = body.decode(); STATE['rfset'] = STATE.get('rfset', []) + [(self.path.rsplit('/', 1)[1], body.decode())]; return self.send('{"status":"OK"}')
+            if self.path == '/api/plugin/remote-falcon/updates': return self.send('{"updatesAvailable":1}')
+            if 'sync_playlists.php' in self.path:
+                STATE['rfsync'] = json.loads(body); return self.send('{"ok":true}')
             if self.path == '/api/command':
                 STATE['cmds'] = STATE.get('cmds', []) + [json.loads(body)]; return self.send('{"status":"OK"}')
             if self.path == '/api/testmode':
@@ -104,6 +114,19 @@ def make(ip):
                     ]
                     return self.send(json.dumps({'status': 'OK', 'schedule': {'enabled': 1, 'entries': [], 'items': items}}))
                 if p == '/api/fppd/status': return self.send(json.dumps({'fppd': 'running', 'mode_name': 'player' if ip.endswith('.11') else 'remote', 'status_name': 'playing' if STATE['playing'] else 'idle', 'current_playlist': {'playlist': 'Main Show' if STATE['playing'] else ''}, 'current_sequence': 'jingle.fseq', 'seconds_played': 42, 'seconds_remaining': 118, 'volume': STATE['vol'], 'version': '9.0', 'branch': 'master', 'uptime': '2 days', 'sensors': [{'label': 'CPU', 'valueType': 'Temperature', 'value': 51.2}], 'warnings': [], 'scheduler': {'enabled': 1, 'nextPlaylist': {'playlistName': 'Main Show', 'scheduledStartTimeStr': 'Today @ 17:00'}}}))
+                if ip.endswith('.11') and p == '/api/plugin': return self.send('["remote-falcon","fpp-BigButtons"]')
+                if ip.endswith('.11') and p.startswith('/api/configfile/plugin.remote-falcon'):
+                    import urllib.parse as up
+                    return self.send('\n'.join('%s = "%s"' % (k, up.quote(v, safe='')) for k, v in RF.items()) + '\n', 'text/plain')
+                if ip.endswith('.11') and 'plugin=remote-falcon' in p:
+                    import time as _t
+                    n = int(_t.time())
+                    if 'status.php' in p: return self.send(json.dumps({'ok': True, 'now': n, 'status': {'pluginVersion': RF['pluginVersion'], 'listenerStartedAt': n - 7200, 'updatedAt': n - 4, 'viewerControlMode': 'jukebox', 'modeConfirmed': True, 'modeCheckedAt': n - 120, 'lastFetch': {'at': n - 20, 'kind': 'request', 'sequence': 'Jingle Bells'}, 'lastInsert': {'at': n - 18, 'sequence': 'Jingle Bells', 'ok': True}, 'lastHeartbeat': {'at': n - 9, 'ok': True}, 'remotePlaylist': RF['remotePlaylist']}}))
+                    if 'health_check.php' in p: return self.send('{"ok":true,"status":"UP","latencyMs":143}')
+                    if 'viewer_pages_list.php' in p: return self.send(json.dumps(RFPAGES))
+                if ip.endswith('.11') and p.startswith('/api/file/Logs/plugin-remote-falcon.log'): return self.send('2026-12-06 01:58:01 listener started\n2026-12-06 01:58:03 mode: jukebox\n2026-12-06 02:01:10 queued Jingle Bells\n', 'text/plain')
+                if ip.endswith('.11') and p == '/api/fppd/schedule': return self.send(json.dumps({'schedule': {'entries': [{'playlist': 'Main Show'}]}}))
+                if ip.endswith('.11') and p.startswith('/api/playlist/') and '/start' not in p: return self.send(json.dumps({'name': p.rsplit('/', 1)[1], 'leadIn': [], 'leadOut': [], 'mainPlaylist': [{}]}))
                 if p.startswith('/api/command/'): STATE['cmds'] = STATE.get('cmds', []) + [p]; return self.send('{"status":"OK"}')
                 if ip.endswith('.11') and p.startswith('/api/configfile/plugin.fpp-BigButtons.json'):
                     return self.send(json.dumps(json.dumps([{'title': 'Show', 'description': '', 'color': 'f5f5f5', 'buttons': [{'description': 'Start Main Show', 'color': '#2e7d32', 'icon': 'play', 'command': 'Start Playlist', 'args': ['Main Show', 'false', 'false']}, {'description': 'Lights Off', 'color': '#c62828', 'command': 'All Lights Off', 'args': []}, {'description': 'Dim Slider', 'color': '#1565c0', 'command': 'Volume Set', 'args': ['50'], 'adjustable': True}]}, {'title': 'Links', 'buttons': [{'description': 'Our Website', 'color': '#6a1b9a', 'command': 'Browser URL', 'args': ['https://example.com']}]}])))

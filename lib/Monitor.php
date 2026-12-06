@@ -3,6 +3,7 @@ require_once __DIR__ . '/Drivers.php';
 require_once __DIR__ . '/Ssh.php';
 require_once __DIR__ . '/Schedule.php';
 require_once __DIR__ . '/Notify.php';
+require_once __DIR__ . '/RemoteFalcon.php';
 
 /** Background monitor: records history, runs plug schedules and the recovery watchdog (API -> SSH -> power cycle). */
 class HubMonitor

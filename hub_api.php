@@ -117,7 +117,7 @@ $cfg = HubStore::load();
 $kioskReq = isset($_SERVER['HTTP_X_HUB_MODE']) && $_SERVER['HTTP_X_HUB_MODE'] === 'kiosk';
 if ($kioskReq) {
     // Kiosk / remote sessions may only view, and (unless view-only) run device controls and scenes - never change configuration.
-    $viewActions = array('bootstrap', 'status', 'events', 'update_check');
+    $viewActions = array('bootstrap', 'status', 'events', 'update_check', 'rf_overview', 'rf_details');
     $ctlActions = array('act');
     $ro = !empty($cfg['options']['kioskReadOnly']);
     if (!in_array($action, $viewActions, true) && !(in_array($action, $ctlActions, true) && !$ro)) {
@@ -585,6 +585,37 @@ try {
             $cfg = HubStore::load();
             HubMonitor::ensureRunning($cfg);
             hub_out(array('ok' => true, 'config' => hub_pub($cfg), 'monitor' => HubMonitor::running()));
+
+        case 'rf_overview': // every online player: does it run the Remote Falcon plugin, and what is it doing
+            $ids = isset($in['ids']) && is_array($in['ids']) ? $in['ids'] : (isset($_GET['id']) ? array((string) $_GET['id']) : array());
+            $rows = array();
+            foreach ($cfg['devices'] as $d) {
+                if ($d['kind'] !== 'fpp' || !empty($d['hidden']) || ($ids && !in_array($d['id'], $ids, true))) {
+                    continue;
+                }
+                $rows[] = HubRF::overview($cfg, $d);
+            }
+            hub_out(array('ok' => true, 'players' => $rows, 'readOnly' => !empty($kioskReq)));
+
+        case 'rf_details':
+            $d = HubStore::find($cfg, isset($in['id']) ? (string) $in['id'] : '');
+            if (!$d || $d['kind'] !== 'fpp') {
+                hub_fail('Unknown player', 404);
+            }
+            hub_out(array('ok' => true) + HubRF::details($cfg, $d, !isset($in['log']) || !empty($in['log'])));
+
+        case 'rf_change':
+            $d = HubStore::find($cfg, isset($in['id']) ? (string) $in['id'] : '');
+            if (!$d || $d['kind'] !== 'fpp') {
+                hub_fail('Unknown player', 404);
+            }
+            $what = isset($in['what']) ? (string) $in['what'] : '';
+            list($okr, $msgr, $datar) = HubRF::change($cfg, $d, $what, isset($in['args']) && is_array($in['args']) ? $in['args'] : array());
+            if ($what !== 'health' && $what !== 'updates') {
+                $lbl = $what === 'set' ? 'setting ' . (isset($in['args']['key']) ? $in['args']['key'] : '') : $what . (isset($in['args']['name']) ? ' ' . $in['args']['name'] : '');
+                HubStore::logEvent($okr ? 'info' : 'warn', 'Remote Falcon on ' . $d['name'] . ': ' . $lbl . ($okr ? ' - ' . $msgr : ' FAILED - ' . $msgr), $d['id']);
+            }
+            hub_out(array('ok' => $okr, 'msg' => $msgr, 'data' => $datar));
 
         case 'notify_schedule':
             $res = array();
